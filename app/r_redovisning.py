@@ -22,13 +22,51 @@ def _doc(ar):
 
 def _check_year(ar):
     if not (1900 <= ar <= 2999):
-        raise HTTPException(404, "okar")
+        raise HTTPException(404, "okänt år")
 
 
 @router.get("/redovisning/{ar}")
 def get_redovisning(ar: int):
     _check_year(ar)
     return _doc(ar)
+
+
+class BerattelseIn(BaseModel):
+    text: str
+
+
+def _resultat_for(conn, ar):
+    return round(conn.execute(
+        "SELECT COALESCE(SUM(CASE WHEN riktning='inflow' THEN belopp ELSE -belopp END),0) s "
+        "FROM transactions WHERE datum LIKE ?", (f"{ar}-%",)).fetchone()["s"], 2)
+
+
+@router.put("/redovisning/{ar}/berattelse")
+def put_berattelse(ar: int, body: BerattelseIn):
+    """Store the editable förvaltningsberättelse in bokslut.ovriga_nyckeltal_json.berattelse.
+    Creates the bokslut row when the year has transactions but no bokslut; 404 when it has
+    neither transactions nor bokslut."""
+    _check_year(ar)
+    conn = db.get_conn()
+    bs = db.rows(conn, "SELECT * FROM bokslut WHERE ar=?", (ar,))
+    n_tx = conn.execute("SELECT COUNT(*) c FROM transactions WHERE datum LIKE ?",
+                        (f"{ar}-%",)).fetchone()["c"]
+    if not bs and not n_tx:
+        raise HTTPException(404, f"varken transaktioner eller bokslut finns för {ar}")
+    created = False
+    if bs:
+        ntt = json.loads(bs[0]["ovriga_nyckeltal_json"] or "{}")
+        ntt["berattelse"] = body.text
+        conn.execute("UPDATE bokslut SET ovriga_nyckeltal_json=? WHERE id=?",
+                     (json.dumps(ntt, ensure_ascii=False), bs[0]["id"]))
+    else:  # year has transactions but no bokslut: open one so the override has a home
+        conn.execute("INSERT INTO bokslut (ar, summa_tillgangar, summa_skulder, resultat, "
+                     "ovriga_nyckeltal_json) VALUES (?,?,?,?,?)",
+                     (ar, 0.0, 0.0, _resultat_for(conn, ar),
+                      json.dumps({"berattelse": body.text}, ensure_ascii=False)))
+        created = True
+    conn.commit()
+    return {"ar": ar, "berattelse": body.text, "skapade_bokslut": created}
 
 
 def _attachment(body, ctype, name):
@@ -75,7 +113,7 @@ def create_bokslut(body: BokslutIn):
         conn.commit()
     except sqlite3.IntegrityError:
         conn.rollback()
-        raise HTTPException(409, f"bokslut for {body.ar} finns redan")
+        raise HTTPException(409, f"bokslut för {body.ar} finns redan")
     return db.rows(conn, "SELECT * FROM bokslut WHERE id=?", (cur.lastrowid,))[0]
 
 

@@ -65,7 +65,7 @@ _SEED_MEMBERS = [
     ("Elsa", "Olsson", "070-901 23 45", "elsa.olsson@example.se", "2023-10-01"),
     ("Nils", "Larsson", "070-012 34 56", "nils.larsson@example.se", "2025-02-01"),
 ]
-_AVGIFT_PRIS = {2023: 3.55, 2024: 3.90, 2025: 4.20}  # kr/m2/man (contract seed)
+_AVGIFT_PRIS = {2023: 37.0, 2024: 40.0, 2025: 43.0}  # kr/m2/man — verklig BRF-nivå (30–50)
 _AREAL_TOTAL = sum(sum(row) for row in _SEED_AREAS)
 
 
@@ -122,17 +122,15 @@ def seed(conn):
         conn.execute("INSERT INTO rights (unit_id, member_id, fr_o_t, t_o_m) VALUES (?,?,?,NULL)",
                      (unit_ids[f"{k // 6 + 1}/{k % 6 + 1}"], cur.lastrowid, m[4]))
     _seed_tx(conn, unit_ids)
-    # bokslut: resultat follows the seeded tx; EK = tillg - skuld (2.1M + resultat-utveckling)
-    res23 = _resultat(conn, 2023)
+    # bokslut: resultat följer den såddade tx; EK = tillg - skuld (2023: 1,70 M, 2024: 2,05 M).
     conn.execute("INSERT INTO bokslut (ar, summa_tillgangar, summa_skulder, resultat, "
                  "ovriga_nyckeltal_json) VALUES (?,?,?,?,?)",
-                 (2023, 20100000.0, 18000000.0, res23, '{"demo": true}'))
+                 (2023, 20100000.0, 18400000.0, _resultat(conn, 2023), '{"demo": true}'))
     conn.execute("INSERT INTO bokslut (ar, summa_tillgangar, summa_skulder, resultat, "
                  "ovriga_nyckeltal_json) VALUES (?,?,?,?,?)",
-                 (2024, 17940000.0 + 2100000.0 + res23, 17940000.0, _resultat(conn, 2024),
-                 '{"demo": true}'))
+                 (2024, 20350000.0, 18300000.0, _resultat(conn, 2024), '{"demo": true}'))
     conn.execute("INSERT INTO assumptions (id, ranta, buffert_pct, underhall_per_m2_year, ovriga_json) "
-                 "VALUES (1, 0.035, 5.0, 50.0, ?)",
+                 "VALUES (1, 0.035, 5.0, 55.0, ?)",
                  (__import__("json").dumps({**FORENING, "demo": True}),))
 
 
@@ -159,19 +157,22 @@ def _seed_tx(conn, unit_ids):
                          (datum, 52500.0, "outflow", "ranta", f"Ränta {ar}-{mo:02d} (demo)"))
             conn.execute("INSERT INTO transactions (datum, belopp, riktning, kategori, beskrivning) "
                          "VALUES (?,?,?,?,?)",
-                         (datum, 28000.0, "outflow", "drift_el_vatten",
+                         (datum, 8000.0, "outflow", "drift_el_vatten",
                           f"El & vatten {ar}-{mo:02d} (demo)"))
             conn.execute("INSERT INTO transactions (datum, belopp, riktning, kategori, beskrivning) "
                          "VALUES (?,?,?,?,?)",
-                         (datum, 12000.0, "outflow", "stad", f"Stad {ar}-{mo:02d} (demo)"))
+                         (datum, 3000.0, "outflow", "stad", f"Stad {ar}-{mo:02d} (demo)"))
             conn.execute("INSERT INTO transactions (datum, belopp, riktning, kategori, beskrivning) "
                          "VALUES (?,?,?,?,?)",
-                         (datum, 6000.0, "outflow", "sophamtning",
+                         (datum, 1500.0, "outflow", "sophamtning",
                           f"Sophämtning {ar}-{mo:02d} (demo)"))
             conn.execute("INSERT INTO transactions (datum, belopp, riktning, kategori, beskrivning) "
                          "VALUES (?,?,?,?,?)",
                          (datum, 2000.0, "inflow", "ovriga_intakter",
                           f"Övrig intäkt {ar}-{mo:02d} (demo)"))
+            conn.execute("INSERT INTO transactions (datum, belopp, riktning, kategori, beskrivning) "
+                         "VALUES (?,?,?,?,?)",
+                         (datum, 500.0, "outflow", "ovrigt", f"Övrig kostnad {ar}-{mo:02d} (demo)"))
             if mo % 3 == 1:
                 conn.execute("INSERT INTO transactions (datum, belopp, riktning, kategori, beskrivning) "
                              "VALUES (?,?,?,?,?)",
@@ -179,9 +180,9 @@ def _seed_tx(conn, unit_ids):
                               f"Fastighetsavgift Q{(mo + 2) // 3} {ar} (demo)"))
                 conn.execute("INSERT INTO transactions (datum, belopp, riktning, kategori, beskrivning) "
                              "VALUES (?,?,?,?,?)",
-                             (datum, 45000.0, "outflow", "forvaltning",
+                             (datum, 20000.0, "outflow", "forvaltning",
                               f"Förvaltning Q{(mo + 2) // 3} {ar} (demo)"))
-        for mo, belopp in ((3, 45000.0), (9, 80000.0)):  # scattered underhåll
+        for mo, belopp in ((3, 40000.0), (9, 60000.0)):  # scattered underhåll ≈ 100 k/år
             conn.execute("INSERT INTO transactions (datum, belopp, riktning, kategori, beskrivning) "
                          "VALUES (?,?,?,?,?)",
                          (f"{ar}-{mo:02d}-15", belopp, "outflow", "underhall",

@@ -119,7 +119,9 @@ rek_avgift_m2_man = (drift + underhall + planerat_underhall + forvaltning + skat
 ```
 
 Prognos: intäkter = avgiftsintäkter föregående år (oförändrad avgift), kostnader +2%/år,
-laneskuld minskar med årets resultat*0.5 (golv 0). All arithmetic pure in `domain.py`.
+`laneskuld_{n+1} = max(0, laneskuld_n − max(0, resultat_n)*0.5)` — ENDAST ett POSITIVT resultat
+amortiserar; ett negativt resultat ökar aldrig lånet (amortiseringsbeloppet golvas till 0).
+All arithmetic pure in `domain.py`.
 
 ## Redovisning assembly (domain.py, grouping is the contract)
 
@@ -142,12 +144,17 @@ Jämförelse: same assembly for ar-1 if tx exist.
   Areas realistic: ettor 31–35, tvåor 45–55, trevor 65–75, fyror 85–95 m²; **total ≈ 2400 m²**;
   area_tal proportional, sums to 10000.
 - **10 members** linked via rights (names Swedish, inflyttad 2015–2025).
-- **Transactions 2023–01-01 → 2025-12-31**: 12 months × 3 yr: avgift per unit/mån (area×3.55 kr/m²
-  2023, ×3.90 2024, ×4.20 2025), outflows monthly/annual plausible (ränta ≈ l*0.035/mån,
-  skatt quarterly, drift/stad/sophamtning monthly, underhåll scattered, förvaltning quarterly).
-- **bokslut 2023 + 2024** plausible (tillgångar ≈ 2.1M ö + eg.kap., skulder ≈ 18M, resultat
-  consistent with seeded tx). **Every seeded row: beskrivning suffixed " (demo)"** /
-  ovriga_nyckeltal_json `"demo":true`.
+- **Transactions 2023–01-01 → 2025-12-31**: 12 months × 3 yr: avgift per unit/mån (area×**37 kr/m²
+  2023, ×40 2024, ×43 2025** — verklig BRF-nivå 30–50, alltså ≈ 1 152 000 kr avgiftsintäkter 2024).
+  Outflows plausibla (2024): ränta 630 000 (lån 18 M @3,5 %), fastighetsskatt 60 000 (kvartal),
+  drift_el_vatten+stad+sophamtning ≈150 000/mån samlat (el 8 000 + stad 3 000 + soph 1 500 = 12 500
+  /mån), förvaltning ≈80 000 (20 000 × 4 kvartal), underhåll ≈100 000 spritt (40 000 + 60 000),
+  övrigt litet (500/mån = 6 000), planerat_underhall 0. Övriga intäkter 2 000/mån = 24 000.
+  → **Resultat 2024 ≈ +150 000 kr** (lätt positivt, amorterbart).
+- **bokslut 2023 + 2024**: 2023 tillgångar 20 100 000 / skulder 18 400 000 (EK 1 700 000);
+  2024 tillgångar 20 350 000 / skulder 18 300 000 (EK 2 050 000); resultat = beräknat ur sådd tx.
+- **assumptions**: ranta 0.035, buffert_pct 5.0, underhall_per_m2_year 55.
+  **Every seeded row: beskrivning suffixed " (demo)"** / ovriga_nyckeltal_json `"demo":true`.
 
 ## Run
 

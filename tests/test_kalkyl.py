@@ -73,4 +73,15 @@ def test_redovisning_grouping():
     assert rr["Resultat"] == pytest.approx(2000)
     assert [r["rad"] for r in doc["balansrakning"]] == \
         ["Summa tillgångar", "Summa eget kapital", "Summa skulder"]
-    assert doc["jamforelse"]["2023"]  # 2023-tx finns -> jamforelse med forraaret
+    assert doc["jamforelse"]["prior_year"]  # 2023-tx finns -> jamforelse under 'prior_year'
+    assert "2023" not in doc["jamforelse"]  # contract key is 'prior_year', not the year number
+
+
+def test_prognos_negativt_resultat_okar_ej_lanet():
+    # Base-year result < 0: amortization must floor to 0 — a loss never grows the loan.
+    neg = [tx("2024-01-01", 100, "inflow", "avgift"),
+           tx("2024-01-15", 5000, "outflow", "ranta")]
+    p = domain.kalkyl(neg, UNITS, BOKSLUT, ANT)["prognos_5ar"]
+    assert all(row["resultat"] < 0 for row in p)
+    # laneskuld stays pinned at the bokslut level (2M): never amortized, never grown.
+    assert all(row["laneskuld"] == pytest.approx(2_000_000) for row in p)

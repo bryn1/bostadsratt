@@ -1,16 +1,14 @@
 """/api/import/transactions.csv, /api/assumptions, /api/seed/reset (dev only)."""
 import csv
 import io
-import re
 from fastapi import APIRouter, HTTPException, UploadFile
 from pydantic import BaseModel, Field
 from . import db
-from .r_tx import KAT
+from .r_tx import KAT, is_valid_iso_date
 import typing
 
 router = APIRouter(prefix="/api", tags=["import"])
 _KATS = set(typing.get_args(KAT))
-_DATE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
 @router.post("/import/transactions.csv")
@@ -42,15 +40,15 @@ async def import_csv(file: UploadFile):
 
 
 def _validate(rec, units):
-    if not rec.get("datum") or not _DATE.match(rec["datum"].strip()):
-        return "datum saknas eller fel format (YYYY-MM-DD)"
+    if not is_valid_iso_date((rec.get("datum") or "").strip()):
+        return "datum saknas eller är inte ett giltigt datum (YYYY-MM-DD)"
     try:
         if float(rec.get("belopp") or 0) <= 0:
-            return "belopp mäste vara > 0"
+            return "belopp måste vara > 0"
     except ValueError:
         return "belopp är inte ett tal"
     if rec.get("riktning", "").strip() not in ("inflow", "outflow"):
-        return "riktning mäste vara inflow eller outflow"
+        return "riktning måste vara inflow eller outflow"
     if rec.get("kategori", "").strip() not in _KATS:
         return "okand kategori"
     enhet = (rec.get("enhet") or "").strip()

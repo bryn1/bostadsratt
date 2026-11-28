@@ -73,7 +73,7 @@ def test_tx_crud_and_422():
 
 def test_tx_filters_and_sums_2024():
     r = client.get("/api/transactions", params={"ar": 2024}).json()
-    assert r["sum_inflow"] == round(2400 * 3.90 * 12 + 24000, 2)  # avgift + ovriga (demo)
+    assert r["sum_inflow"] == round(2400 * 40 * 12 + 24000, 2)  # avgift + övriga (demo)
     r2 = client.get("/api/transactions", params={"ar": 2024, "rikting": "inflow",
                                                  "kategori": "avgift"}).json()
     assert len(r2["items"]) == 36 * 12
@@ -106,21 +106,23 @@ def test_kalkyl_keys():
     assert k["ransensitivitet"]["minus_1pp"] < k["ransensitivitet"]["plus_1pp"]
     assert len(k["prognos_5ar"]) == 5
     # pinned formula re-check on seeded data: base year 2024
-    assert k["nuvarande_snitt_avgift_m2_man"] == round(2400 * 3.90 * 12 / 2400 / 12, 4)
+    assert k["nuvarande_snitt_avgift_m2_man"] == round(2400 * 40 * 12 / 2400 / 12, 4)
 
 
 def test_redovisning_2024_rows():
     d = client.get("/api/redovisning/2024").json()
     assert d["ar"] == 2024
     rr = {r["rad"]: r["belopp"] for r in d["resultatrakning"]}
-    assert rr["Avgifter"] == round(2400 * 3.90 * 12, 2)
+    assert rr["Avgifter"] == round(2400 * 40 * 12, 2)
     assert rr["Övriga intäkter"] == 24000.0
-    assert rr["Summa intäkter"] == round(2400 * 3.90 * 12 + 24000, 2)
+    assert rr["Summa intäkter"] == round(2400 * 40 * 12 + 24000, 2)
     assert rr["Resultat"] == round(rr["Summa intäkter"] - rr["Summa kostnader"], 2)
+    assert 100000 < rr["Resultat"] < 200000  # plausibel, lätt positivt resultat (amorterbart)
     assert len(d["balansrakning"]) == 3
     assert {"resultat_per_m2", "eget_kapital_per_m2", "belaningsgrad"} <= set(d["nyckeltal"])
     assert "Syrsan" in d["forvaltningsberattelse"]
-    assert "2023" in d["jamforelse"]
+    assert "prior_year" in d["jamforelse"]  # F3: contract key, not the year number
+    assert d["jamforelse"]["prior_year"]  # 2023-tx finns -> icke-tom jämförelse
 
 
 def test_redovisning_exports():
@@ -163,7 +165,7 @@ def test_bokslut_post_and_dup():
 
 def test_assumptions_put_and_seed_reset():
     a = client.get("/api/assumptions").json()
-    assert (a["ranta"], a["buffert_pct"], a["underhall_per_m2_year"]) == (0.035, 5.0, 50.0)
+    assert (a["ranta"], a["buffert_pct"], a["underhall_per_m2_year"]) == (0.035, 5.0, 55.0)
     body = {"ranta": 0.04, "buffert_pct": 6.0, "underhall_per_m2_year": 60.0}
     r = client.put("/api/assumptions", json=body)
     assert r.status_code == 200 and r.json()["ranta"] == 0.04
@@ -175,3 +177,77 @@ def test_assumptions_put_and_seed_reset():
     assert (a2["ranta"], a2["buffert_pct"]) == (0.035, 5.0)
     assert len(client.get("/api/units").json()["items"]) == 36  # re-seeded, bokslut back
     assert {b["ar"] for b in client.get("/api/bokslut").json()["items"]} == {2023, 2024}
+
+
+# --- F4: editable förvaltningsberättelse ----------------------------------------
+
+def test_berattelse_roundtrip_existing_year():
+    text = "Påkörd berättelse för 2024 — styrelsens ord."
+    r = client.put("/api/redovisning/2024/berattelse", json={"text": text})
+    assert r.status_code == 200
+    assert r.json()["berattelse"] == text
+    assert r.json()["skapade_bokslut"] is False  # 2024-bokslut fanns redan
+    # GET redovisning returns the STORED text, not the template.
+    assert client.get("/api/redovisning/2024").json()["forvaltningsberattelse"] == text
+    # round-trip through the JSON export too
+    assert client.get("/api/redovisning/2024/export.json").json()["forvaltningsberattelse"] == text
+
+
+def test_berattelse_creates_bokslut_for_tx_only_year():
+    # 2025 has transactions but (after seed) no bokslut row -> PUT must open one.
+    text = "Fri text för 2025 innan bokslut upprättats."
+    assert 2025 not in {b["ar"] for b in client.get("/api/bokslut").json()["items"]}
+    r = client.put("/api/redovisning/2025/berattelse", json={"text": text})
+    assert r.status_code == 200 and r.json()["skapade_bokslut"] is True
+    assert {b["ar"] for b in client.get("/api/bokslut").json()["items"]} == {2023, 2024, 2025}
+    assert client.get("/api/redovisning/2025").json()["forvaltningsberattelse"] == text
+
+
+def test_berattelse_404_when_no_tx_and_no_bokslut():
+    r = client.put("/api/redovisning/2019/berattelse", json={"text": "nada"})
+    assert r.status_code == 404
+    assert "2019" in r.json()["detail"]
+
+
+# --- Tester F1: strict ISO date + bulk month validation -------------------------
+
+def test_tx_strict_iso_date_422():
+    for bad in ("2024-13-45", "2024-06-31", "2024-6-1", "20240601", "2024-02-30", ""):
+        payload = {"datum": bad, "belopp": 100.0, "riktning": "outflow", "kategori": "ovrigt"}
+        assert client.post("/api/transactions", json=payload).status_code == 422, bad
+    good = {"datum": "2026-03-01", "belopp": 100.0, "riktning": "outflow", "kategori": "ovrigt"}
+    r = client.post("/api/transactions", json=good)
+    assert r.status_code == 201
+    tid = r.json()["id"]
+    assert client.put(f"/api/transactions/{tid}",
+                      json={**good, "datum": "2026-13-01"}).status_code == 422
+    client.delete(f"/api/transactions/{tid}")
+
+
+def test_bulk_avgift_manad_month_range_422():
+    for bad in ("2026-13", "2026-00", "2026-1", "20261", "2026-6-1", "2026-AB"):
+        assert client.post("/api/transactions/bulk-avgift",
+                           json={"manad": bad, "pris_per_m2": 40.0}).status_code == 422, bad
+    ok = client.post("/api/transactions/bulk-avgift",
+                     json={"manad": "2027-06", "pris_per_m2": 40.0})
+    assert ok.status_code == 201 and ok.json()["created"] == 36
+    for t in client.get("/api/transactions", params={"manad": "2027-06"}).json()["items"]:
+        client.delete(f"/api/transactions/{t['id']}")
+
+
+def test_csv_import_bad_date_skipped_not_booked():
+    body = (
+        "datum,belopp,riktning,kategori,beskrivning,enhet,referens\n"
+        "2024-13-45,1000,inflow,ovriga_intakter,Bad date,-,X\n"   # invalid calendar date
+        "2024-06-31,1000,inflow,ovriga_intakter,Bad day,-,Y\n"    # June has 30 days
+        "2027-05-01,1000,inflow,ovriga_intakter,Good,1/1,Z\n"     # valid
+    )
+    r = client.post("/api/import/transactions.csv",
+                    files={"file": ("t.csv", body.encode(), "text/csv")})
+    assert r.status_code == 200
+    out = r.json()
+    assert out["imported"] == 1 and len(out["skipped"]) == 2
+    assert all("datum" in s["reason"] for s in out["skipped"])
+    got = client.get("/api/transactions", params={"manad": "2027-05"}).json()["items"]
+    assert len(got) == 1 and got[0]["referens"] == "Z"
+    client.delete(f"/api/transactions/{got[0]['id']}")

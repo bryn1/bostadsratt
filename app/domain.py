@@ -41,7 +41,8 @@ def kalkyl(txs, units, bokslut, antaganden):
     for i in range(1, 6):
         k_ = kostnader * 1.02 ** i
         res = intakter - k_
-        lk = max(lk - res * 0.5, 0)
+        # Amortize only a POSITIVE result: a loss must never grow the loan.
+        lk = max(lk - max(res, 0.0) * 0.5, 0)
         prognos.append({"ar": (ar or 0) + i, "intakter": intakter, "kostnader": k_,
                         "resultat": res, "laneskuld": lk})
     return {
@@ -102,6 +103,6 @@ def redovisning(ar, txs, bokslut, units, forening):
     jam = {}
     prev = [t for t in txs if t["datum"].startswith(str(ar - 1))]
     if prev:
-        jam[str(ar - 1)] = _rr(prev)
+        jam["prior_year"] = _rr(prev)
     return {"ar": ar, "resultatrakning": rr, "balansrakning": br, "nyckeltal": ntt,
             "forvaltningsberattelse": ber, "jamforelse": jam}

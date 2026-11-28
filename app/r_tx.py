@@ -1,7 +1,9 @@
 """/api/transactions CRUD, filters and monthly bulk-avgift booking."""
+import datetime as _dt
+import re
 import sqlite3
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from typing import Literal
 from . import db
 
@@ -9,6 +11,19 @@ router = APIRouter(prefix="/api/transactions", tags=["transactions"])
 
 KAT = Literal["avgift", "ovriga_intakter", "skatt_fastighet", "ranta", "drift_el_vatten",
                "stad", "sophamtning", "forvaltning", "underhall", "planerat_underhall", "ovrigt"]
+
+_DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def is_valid_iso_date(s: str) -> bool:
+    """Strict ISO YYYY-MM-DD: correct shape AND a real calendar date (2024-13-45 -> False)."""
+    if not s or not _DATE_RE.match(s):
+        return False
+    try:
+        _dt.date.fromisoformat(s)
+        return True
+    except ValueError:
+        return False
 
 
 class TxIn(BaseModel):
@@ -20,9 +35,16 @@ class TxIn(BaseModel):
     unit_id: int | None = None
     referens: str | None = None
 
+    @field_validator("datum")
+    @classmethod
+    def _datum_must_be_iso(cls, v: str) -> str:
+        if not is_valid_iso_date(v):
+            raise ValueError("datum måste vara ett giltigt ISO-datum (YYYY-MM-DD)")
+        return v
+
 
 class BulkIn(BaseModel):
-    manad: str = Field(pattern=r"^\d{4}-\d{2}$")
+    manad: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     pris_per_m2: float = Field(gt=0)
 
 
@@ -57,19 +79,19 @@ def create_tx(body: TxIn):
         conn.commit()
     except sqlite3.IntegrityError:
         conn.rollback()
-        raise HTTPException(400, "felaktigt kategori/riktning/unit_id")
+        raise HTTPException(400, "felaktig kategori, riktning eller enhets-id")
     return db.rows(conn, "SELECT * FROM transactions WHERE id=?", (cur.lastrowid,))[0]
 
 
 def _check_unit(conn, unit_id):
     if unit_id is not None and not db.rows(conn, "SELECT id FROM units WHERE id=?", (unit_id,)):
-        raise HTTPException(400, "unit_id finns inte")
+        raise HTTPException(400, "enhets-id finns inte")
 
 
 def _get(conn, tid):
     r = db.rows(conn, "SELECT * FROM transactions WHERE id=?", (tid,))
     if not r:
-        raise HTTPException(404, "transaction not found")
+        raise HTTPException(404, "transaktion finns inte")
     return r[0]
 
 
@@ -85,7 +107,7 @@ def update_tx(tid: int, body: TxIn):
         conn.commit()
     except sqlite3.IntegrityError:
         conn.rollback()
-        raise HTTPException(400, "felaktigt kategori/riktning/unit_id")
+        raise HTTPException(400, "felaktig kategori, riktning eller enhets-id")
     return db.rows(conn, "SELECT * FROM transactions WHERE id=?", (tid,))[0]
 
 
@@ -104,7 +126,7 @@ def bulk_avgift(body: BulkIn):
     dup = conn.execute("SELECT COUNT(*) c FROM transactions WHERE kategori='avgift' "
                        "AND datum LIKE ?", (f"{body.manad}-%",)).fetchone()["c"]
     if dup:
-        raise HTTPException(409, f"avgift for {body.manad} ar redan bokfart")
+        raise HTTPException(409, f"avgift för {body.manad} är redan bokfört")
     n = 0
     for u in db.rows(conn, "SELECT id, areal_m2 FROM units"):
         conn.execute("INSERT INTO transactions (datum, belopp, riktning, kategori, beskrivning, "

@@ -39,7 +39,7 @@ def create_unit(body: UnitIn):
 def _get(conn, uid):
     r = db.rows(conn, "SELECT * FROM units WHERE id=?", (uid,))
     if not r:
-        raise HTTPException(404, "unit not found")
+        raise HTTPException(404, "enhet finns inte")
     return r[0]
 
 
@@ -67,6 +67,6 @@ def delete_unit(uid: int):
                        "(SELECT COUNT(*) FROM transactions WHERE unit_id=?) c", (uid, uid)
                        ).fetchone()["c"]
     if ref:
-        raise HTTPException(409, "enheten refereras av rattighet eller transaktioner")
+        raise HTTPException(409, "enheten refereras av rättighet eller transaktioner")
     conn.execute("DELETE FROM units WHERE id=?", (uid,))
     conn.commit()
