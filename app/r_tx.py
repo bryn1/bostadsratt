@@ -1,0 +1,116 @@
+"""/api/transactions CRUD, filters and monthly bulk-avgift booking."""
+import sqlite3
+from fastapi import APIRouter, HTTPException
+from pydantic import BaseModel, Field
+from typing import Literal
+from . import db
+
+router = APIRouter(prefix="/api/transactions", tags=["transactions"])
+
+KAT = Literal["avgift", "ovriga_intakter", "skatt_fastighet", "ranta", "drift_el_vatten",
+               "stad", "sophamtning", "forvaltning", "underhall", "planerat_underhall", "ovrigt"]
+
+
+class TxIn(BaseModel):
+    datum: str
+    belopp: float = Field(gt=0)
+    riktning: Literal["inflow", "outflow"]
+    kategori: KAT
+    beskrivning: str | None = None
+    unit_id: int | None = None
+    referens: str | None = None
+
+
+class BulkIn(BaseModel):
+    manad: str = Field(pattern=r"^\d{4}-\d{2}$")
+    pris_per_m2: float = Field(gt=0)
+
+
+@router.get("")
+def list_tx(ar: int | None = None, manad: str | None = None, enhet: int | None = None,
+            rikting: str | None = None, kategori: str | None = None):
+    sql, p = "SELECT * FROM transactions WHERE 1=1", []
+    if ar is not None:
+        sql += " AND datum LIKE ?"; p.append(f"{ar}-%")
+    if manad:
+        sql += " AND datum LIKE ?"; p.append(f"{manad}-%")
+    if enhet is not None:
+        sql += " AND unit_id=?"; p.append(enhet)
+    if rikting:
+        sql += " AND riktning=?"; p.append(rikting)
+    if kategori:
+        sql += " AND kategori=?"; p.append(kategori)
+    items = db.rows(db.get_conn(), sql + " ORDER BY datum, id", p)
+    return {"items": items,
+            "sum_inflow": sum(t["belopp"] for t in items if t["riktning"] == "inflow"),
+            "sum_outflow": sum(t["belopp"] for t in items if t["riktning"] == "outflow")}
+
+
+@router.post("", status_code=201)
+def create_tx(body: TxIn):
+    conn = db.get_conn()
+    _check_unit(conn, body.unit_id)
+    try:
+        cur = conn.execute("INSERT INTO transactions (datum, belopp, riktning, kategori, "
+                           "beskrivning, unit_id, referens) VALUES (?,?,?,?,?,?,?)",
+                           tuple(body.model_dump().values()))
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        raise HTTPException(400, "felaktigt kategori/riktning/unit_id")
+    return db.rows(conn, "SELECT * FROM transactions WHERE id=?", (cur.lastrowid,))[0]
+
+
+def _check_unit(conn, unit_id):
+    if unit_id is not None and not db.rows(conn, "SELECT id FROM units WHERE id=?", (unit_id,)):
+        raise HTTPException(400, "unit_id finns inte")
+
+
+def _get(conn, tid):
+    r = db.rows(conn, "SELECT * FROM transactions WHERE id=?", (tid,))
+    if not r:
+        raise HTTPException(404, "transaction not found")
+    return r[0]
+
+
+@router.put("/{tid}")
+def update_tx(tid: int, body: TxIn):
+    conn = db.get_conn()
+    _get(conn, tid)
+    _check_unit(conn, body.unit_id)
+    try:
+        conn.execute("UPDATE transactions SET datum=?, belopp=?, riktning=?, kategori=?, "
+                     "beskrivning=?, unit_id=?, referens=? WHERE id=?",
+                     (*body.model_dump().values(), tid))
+        conn.commit()
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        raise HTTPException(400, "felaktigt kategori/riktning/unit_id")
+    return db.rows(conn, "SELECT * FROM transactions WHERE id=?", (tid,))[0]
+
+
+@router.delete("/{tid}", status_code=204)
+def delete_tx(tid: int):
+    conn = db.get_conn()
+    _get(conn, tid)
+    conn.execute("DELETE FROM transactions WHERE id=?", (tid,))
+    conn.commit()
+
+
+@router.post("/bulk-avgift", status_code=201)
+def bulk_avgift(body: BulkIn):
+    """One avgift tx per unit: belopp = areal_m2 * pris_per_m2, beskrivning 'Avgift YYYY-MM'."""
+    conn = db.get_conn()
+    dup = conn.execute("SELECT COUNT(*) c FROM transactions WHERE kategori='avgift' "
+                       "AND datum LIKE ?", (f"{body.manad}-%",)).fetchone()["c"]
+    if dup:
+        raise HTTPException(409, f"avgift for {body.manad} ar redan bokfart")
+    n = 0
+    for u in db.rows(conn, "SELECT id, areal_m2 FROM units"):
+        conn.execute("INSERT INTO transactions (datum, belopp, riktning, kategori, beskrivning, "
+                     "unit_id, referens) VALUES (?,?,?,?,?,?,?)",
+                     (f"{body.manad}-01", round(u["areal_m2"] * body.pris_per_m2, 2), "inflow",
+                      "avgift", f"Avgift {body.manad}", u["id"], f"AVG-{body.manad}"))
+        n += 1
+    conn.commit()
+    return {"created": n}

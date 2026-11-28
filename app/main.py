@@ -1,0 +1,30 @@
+"""BRF Syrsan admin — FastAPI app: /api routers + static web/ SPA on one port (default 8651)."""
+import os
+from fastapi import FastAPI
+from fastapi.staticfiles import StaticFiles
+from . import db
+from .r_units import router as units_router
+from .r_members import router as members_router
+from .r_tx import router as tx_router
+from .r_kalkyl import router as kalkyl_router
+from .r_redovisning import router as redovisning_router
+from .r_import import router as import_router
+
+app = FastAPI(title="BRF Syrsan admin")
+for r in (units_router, members_router, tx_router, kalkyl_router, redovisning_router,
+          import_router):
+    app.include_router(r)
+
+_WEB = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web")
+if os.path.isdir(_WEB):  # FRONTEND-owned; mount when present (same port, same process)
+    app.mount("/", StaticFiles(directory=_WEB, html=True), name="web")
+
+
+@app.on_event("startup")
+def _init_db():
+    db.get_conn().close()
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run(app, host="0.0.0.0", port=int(os.environ.get("PORT", "8651")))
