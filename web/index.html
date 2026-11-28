@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="sv">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>BRF Syrsan — Administration</title>
+  <meta name="description" content="Administration för Bostadsrättsföreningen Syrsan i Helsingborg: lägenheter, medlemmar, ekonomi, kalkyl och årsredovisning.">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <a class="skip-link" href="#view">Hoppa till innehåll</a>
+
+  <header class="topbar">
+    <div class="topbar-inner container">
+      <p class="wordmark">BRF Syrsan
+        <span class="wordmark-meta">org.nr 743000-2076 · Helsingborg</span>
+      </p>
+      <div class="topbar-actions">
+        <label class="visually-hidden" for="ar-select">Bokslutsår</label>
+        <select id="ar-select" aria-label="Valt bokslutsår"></select>
+      </div>
+    </div>
+  </header>
+
+  <nav class="nav" aria-label="Huvudmeny">
+    <ul class="tabs container" id="tabs"></ul>
+  </nav>
+
+  <main id="view" class="container" tabindex="-1"></main>
+
+  <div id="drawer-root"></div>
+  <div id="toast-root" class="toast-root" role="status" aria-live="polite"></div>
+  <noscript><p class="container">Den här administrationen kräver JavaScript.</p></noscript>
+
+  <script type="module" src="js/router.js"></script>
+</body>
+</html>
