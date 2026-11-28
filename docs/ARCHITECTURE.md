@@ -1,0 +1,169 @@
+# ARCHITECTURE — BRF Syrsan admin (PINNED CONTRACT)
+
+Contract for the two parallel builder children (BACKEND owner, FRONTEND owner). Do not
+deviate from names, paths, routes, or schemas; ambiguity is resolved in this file. Repo root
+`/home/claudecode/bostadsratt`. Stack: Python 3 + FastAPI + uvicorn + stdlib sqlite3; vanilla
+ES-module SPA served as static files on the SAME port. No Node build step. Auth: none
+(single trusted board admin, LAN/local only). Money = REAL SEK. Areas = REAL m².
+Errors: FastAPI default shape `{"detail": str}` (404/400/422). Dates ISO `YYYY-MM-DD`.
+
+## File tree + module ownership
+
+| Path | Owner | Concern |
+|---|---|---|
+| `app/main.py` | BACKEND | FastAPI app; mount routers; serve `/api` + static `web/`; port env `PORT` default **8651**; `if __name__ == "__main__": uvicorn.run(...)` |
+| `app/db.py` | BACKEND | sqlite init (create tables, PRAGMA foreign_keys=ON), connection helper, **seed** (36 units, 10 members, demo tx + bokslut — see Seed) |
+| `app/domain.py` | BACKEND | PURE functions only (no I/O): kalkyl formula + redovisning assembly from tx rows |
+| `app/r_units.py` | BACKEND | `/api/units` CRUD |
+| `app/r_members.py` | BACKEND | `/api/members` + `/api/rights` CRUD |
+| `app/r_tx.py` | BACKEND | `/api/transactions` CRUD + filters + `/api/transactions/bulk-avgift` |
+| `app/r_kalkyl.py` | BACKEND | `/api/kalkyl` GET (calls `domain.py`) |
+| `app/r_redovisning.py` | BACKEND | `/api/redovisning/{ar}` + exports + `/api/bokslut` |
+| `app/r_import.py` | BACKEND | `/api/import/transactions.csv`, `/api/assumptions`, `/api/seed/reset` |
+| `web/index.html` | FRONTEND | shell: top bar, nav, `#view` mount, loads tokens.css/app.css, `js/router.js` |
+| `web/css/tokens.css` | FRONTEND | tokens verbatim from `DESIGN.md` |
+| `web/css/app.css` | FRONTEND | layout + component classes per DESIGN.md LAYOUT |
+| `web/js/api.js` | FRONTEND | `api(path, opts)` fetch wrapper, JSON, throws `Error(detail)` |
+| `web/js/router.js` | FRONTEND | hash router, view registry, år-select global param |
+| `web/js/views/oversikt.js` `.../enheter.js` → one file per view (`lahgenheter.js` forbidden; use ascii filenames `units.js`, `members.js`, `economy.js`, `kalkyl.js`, `redovisning.js`) | FRONTEND | one view = one file, `export function render(el, params)` |
+| `tests/test_api.py` | BACKEND | live-server contract tests (httpx/TestClient, assert real JSON) |
+| `tests/test_kalkyl.py` | BACKEND | domain formula unit tests |
+| `.gitignore` | either | `.tmp/`, `__pycache__/`, `bostadsratt.db`, `*.db-wal`, `*.db-shm` |
+| `DESIGN.md`, `docs/ARCHITECTURE.md`, `.audits/.../PLACEMENT.md` | ARCHITECT | this run |
+
+File hygiene: target ~250 lines/file, HARD ceiling 400 (reason comment at top if exceeded), tests ≤600.
+
+## SQLite DDL (DB file `bostadsratt.db` at repo root; created + seeded on first connect)
+
+```sql
+CREATE TABLE units (
+  id INTEGER PRIMARY KEY, beteckning TEXT NOT NULL UNIQUE,   -- '1/1' … '6/4'
+  area_tal INTEGER NOT NULL,                                  -- andelstal, sum 10000
+  areal_m2 REAL NOT NULL, rum INTEGER NOT NULL, vaning INTEGER NOT NULL,
+  upplatelsetyp TEXT NOT NULL                                 -- 'etta'|'tvva'|'treva'|'fyra'
+);
+CREATE TABLE members (
+  id INTEGER PRIMARY KEY, fornamn TEXT NOT NULL, efternamn TEXT NOT NULL,
+  telefon TEXT, epost TEXT, inflyttad_date TEXT NOT NULL
+);
+CREATE TABLE rights (
+  id INTEGER PRIMARY KEY, unit_id INTEGER NOT NULL REFERENCES units(id),
+  member_id INTEGER NOT NULL REFERENCES members(id),
+  fr_o_t TEXT NOT NULL, t_o_m TEXT                              -- NULL = giltig nu
+);
+CREATE TABLE transactions (
+  id INTEGER PRIMARY KEY, datum TEXT NOT NULL, belopp REAL NOT NULL CHECK (belopp > 0),
+  riktning TEXT NOT NULL CHECK (rikting IN ('inflow','outflow')),
+  kategori TEXT NOT NULL CHECK (kategori IN
+    ('avgift','ovriga_intakter',
+     'skatt_fastighet','ranta','drift_el_vatten','stad','sophamtning',
+     'forvaltning','underhall','planerat_underhall','ovrigt')),
+  beskrivning TEXT, unit_id INTEGER REFERENCES units(id), referens TEXT
+);
+CREATE TABLE bokslut (
+  id INTEGER PRIMARY KEY, ar INTEGER NOT NULL UNIQUE,
+  summa_tillgangar REAL NOT NULL, summa_skulder REAL NOT NULL,
+  resultat REAL NOT NULL, ovriga_nyckeltal_json TEXT NOT NULL DEFAULT '{}'
+);
+CREATE TABLE assumptions (
+  id INTEGER PRIMARY KEY CHECK (id = 1),            -- singleton row, seeded
+  ranta REAL NOT NULL,                              -- laners snittraenta, decimal (0.035)
+  buffert_pct REAL NOT NULL,                        -- e.g. 5.0
+  underhall_per_m2_year REAL NOT NULL,              -- kr/m2/ar for planerat underhall
+  ovriga_json TEXT NOT NULL DEFAULT '{}'
+);
+```
+
+## API contract (all under `/api`; JSON unless noted; list GETs return `{"items": [...]}`)
+
+| Method + path | Body | Response |
+|---|---|---|
+| GET `/units` | — | items: unit rows |
+| POST `/units` | unit w/o id | 201 unit; 409 on beteckning dup |
+| PUT `/units/{id}` · DELETE `/units/{id}` | unit / — | unit / 204; 404; DELETE 409 if rights/tx reference it |
+| GET `/members` | — | items: member rows (+`units:[beteckning]`) |
+| POST `/members` · PUT/DELETE `/members/{id}` | member / — | same pattern |
+| GET `/rights` · POST `/rights` · PUT/DELETE `/rights/{id}` | right w/o id / — | same pattern |
+| GET `/transactions?ar=&manad=&enhet=&rikting=` | — | items + `{"sum_inflow","sum_outflow"}` |
+| POST `/transactions` · PUT/DELETE `/transactions/{id}` | tx w/o id / — | same pattern; belopp>0 else 422 |
+| POST `/transactions/bulk-avgift` | `{"manad":"YYYY-MM","pris_per_m2":N}` | 201 `{"created":N}` one avgift tx per unit (belopp = areal_m2*pris, beskrivning `"Avgift YYYY-MM"`); 409 if manad already booked |
+| GET `/kalkyl` | — | see Kalkyl response below |
+| GET `/redovisning/{ar}` | — | `{"ar","resultatrakning":[{rad,belopp}],"balansrakning":[...],"nyckeltal":{...},"forvaltningsberattelse":str,"jamforelse":{prior_year:[...]}}` |
+| GET `/redovisning/{ar}/export.json` · `.csv` | — | full doc / RR+BR rows CSV, `Content-Disposition: attachment` |
+| POST `/bokslut` · GET `/bokslut` | bokslut w/o id (JSON import) / — | 201 row / items |
+| POST `/import/transactions.csv` | multipart file `file` (header: `datum,belopp,riktning,kategori,beskrivning,enhet,referens`) | `{"imported":N,"skipped":[{row,reason}]}`; enhet matched by beteckning |
+| GET `/assumptions` · PUT `/assumptions` | — / full assumptions | assumptions row |
+| POST `/seed/reset` | — | `{"ok":true}` — dev-only, wipes + re-seeds (doc: dev only) |
+
+## Kalkyl (GET /api/kalkyl → computed in domain.py from last full bokslut/år + assumptions)
+
+Exact formula (this is THE pinned business rule):
+
+```
+rek_avgift_m2_man = (drift + underhall + planerat_underhall + forvaltning + skatt_fastighet
+                     + ranta * laneskuld_next_year_est)
+                    / sum_areal / 12 * (1 + buffert_pct/100)
+```
+
+`drift` = drift_el_vatten + stad + sophamtning; `laneskuld_next_year_est` = bokslut.summa_skulder
+(latest ar); `planerat_underhall` in this term = `underhall_per_m2_year * sum_areal`;
+`sum_areal` = SUM(units.areal_m2). Response:
+
+```json
+{"kostnad_per_m2_man":{"drift":..,"underhall":..,"planerat_underhall":..,"forvaltning":..,
+ "skatt":..,"ranta":..,"buffer":..,"total":..},
+ "rek_avgift_m2_man":.., "nuvarande_snitt_avgift_m2_man":..,
+ "ransensitivitet":{"minus_1pp":..,"oforandrad":..,"plus_1pp":..},
+ "prognos_5ar":[{"ar":..,"intakter":..,"kostnader":..,"resultat":..,"laneskuld":..}],
+ "antaganden":{...assumptions...}}
+```
+
+Prognos: intäkter = avgiftsintäkter föregående år (oförändrad avgift), kostnader +2%/år,
+laneskuld minskar med årets resultat*0.5 (golv 0). All arithmetic pure in `domain.py`.
+
+## Redovisning assembly (domain.py, grouping is the contract)
+
+Resultaträkning rows from `transactions` filtered by year → categories map to lines:
+avgift+ovriga_intakter → **Summa intäkter** (rows Avgifter, Övriga intäkter);
+skatt_fastighet → Fastighetsavgift; ranta → Räntekostnader; drift_el_vatten+stad+sophamtning →
+Drift; underhall → Underhåll; planerat_underhall → Planerat underhåll; förvaltning → Förvaltning;
+ovrigt → Övrigt. Then Summa kostnader, Resultat. Balansräkning from `bokslut` for the year +
+resultat: tillgångar/skulder/eget kapital. Nyckeltal: resultat/m², eget kapital/m², belåningsgrad
+(skulder/tillgångar). Förvaltningsberättelse: templated Swedish text (föreningens uppgifter från
+seed, årets resultat, kostnad/m², nyckeltal) — editable override stored in `ovriga_nyckeltal_json.berattelse`.
+Jämförelse: same assembly for ar-1 if tx exist.
+
+## Seed (db.py, idempotent — only when units table empty)
+
+- Förening: BRF Syrsan i Helsingborg, org.nr 743000-2076, Klockaregatan 2 b, 252 49 Helsingborg,
+  reg. 1942 — stored in assumptions.ovriga_json + redovisning template.
+- **36 units**: beteckning `1/1–1/6, 2/1–2/6, … 6/1–6/4` (6+6+6+6+6+6 → adjust: 6 floors × 6 =
+  36 exactly via 1/1–6/6 pattern; keep realistic: floors 1–6, 6 per floor labeled x/1–x/6).
+  Areas realistic: ettor 31–35, tvåor 45–55, trevor 65–75, fyror 85–95 m²; **total ≈ 2400 m²**;
+  area_tal proportional, sums to 10000.
+- **10 members** linked via rights (names Swedish, inflyttad 2015–2025).
+- **Transactions 2023–01-01 → 2025-12-31**: 12 months × 3 yr: avgift per unit/mån (area×3.55 kr/m²
+  2023, ×3.90 2024, ×4.20 2025), outflows monthly/annual plausible (ränta ≈ l*0.035/mån,
+  skatt quarterly, drift/stad/sophamtning monthly, underhåll scattered, förvaltning quarterly).
+- **bokslut 2023 + 2024** plausible (tillgångar ≈ 2.1M ö + eg.kap., skulder ≈ 18M, resultat
+  consistent with seeded tx). **Every seeded row: beskrivning suffixed " (demo)"** /
+  ovriga_nyckeltal_json `"demo":true`.
+
+## Run
+
+```bash
+cd /home/claudecode/bostadsratt
+python3 -m venv .tmp/venv
+.tmp/venv/bin/pip install fastapi uvicorn pytest httpx python-multipart
+.tmp/venv/bin/python -m app.main           # serves API + web/ on one port
+# → http://127.0.0.1:8651  (env PORT overrides)
+.tmp/venv/bin/python -m pytest tests/ -q
+```
+
+DB file `bostadsratt.db` at repo root, auto-init + auto-seed on first connect.
+
+## Ownership boundary (parallel build, zero shared files)
+
+BACKEND writes ONLY `app/*` + `tests/*`. FRONTEND writes ONLY `web/*`. Neither touches
+DESIGN.md, docs/, or the other's tree. FRONTEND codes against THIS endpoint table — never
+against the backend source. Integration = run commands above; contract mismatch is a finding.
