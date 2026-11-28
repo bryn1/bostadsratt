@@ -1,7 +1,7 @@
 // views/oversikt.js — KPI cards + kostnadsfördelning + senaste transaktioner.
 import { el, errorBox, skeletonKpis, skeletonList, emptyState, kpiCard, barChart,
   fmtKr, fmtKrPerM2, fmtDate, fmtNum, KATEGORIER } from '../ui.js';
-import { api, list } from '../api.js';
+import { api } from '../api.js';
 
 export async function renderOversikt(root, params) {
   const ar = params.ar;
@@ -41,19 +41,19 @@ export async function renderOversikt(root, params) {
     ...banners,
     el('div', { class: 'card-grid' },
       kpiCard(`Resultat ${ar}`, resultat === null ? '—' : fmtKr(resultat),
-        resultat === null ? 'Underlaget kunde inte hämtas' : `${fmtNum(tx.length)} transaktioner i år`),
-      kpiCard('Intäkter', sumIn == null ? '—' : fmtKr(sumIn), 'Avgifter och övriga intäkter'),
-      kpiCard('Kostnader', sumOut == null ? '—' : fmtKr(sumOut), 'Alla utflöden'),
+        resultat === null ? 'Underlaget kunde inte hämtas' : `${fmtNum(tx.length)} transaktioner ${ar}`),
+      kpiCard(`Intäkter ${ar}`, sumIn == null ? '—' : fmtKr(sumIn), 'Avgifter och övriga intäkter'),
+      kpiCard(`Kostnader ${ar}`, sumOut == null ? '—' : fmtKr(sumOut), 'Alla utflöden'),
       kpiCard('Reserver (eget kapital)', bs ? fmtKr(bs.ek) : '—',
         bs ? `Enligt bokslut ${bs.ar}` : 'Bokslut saknas för detta år'),
       kpiCard('Snittavgift', snitt == null ? '—' : fmtKrPerM2(snitt), 'Nuvarande, per m²/mån'),
       kpiCard('Rekommenderad avgift', kalkyl && Number.isFinite(Number(kalkyl.rek_avgift_m2_man))
         ? fmtKrPerM2(Number(kalkyl.rek_avgift_m2_man)) : '—', 'Från kalkyl med buffert')),
 
-    el('h2', { class: 'section-title', text: 'Kostnadsfördelning' }),
+    el('h2', { class: 'section-title', text: `Kostnadsfördelning ${ar}` }),
     tx ? kostnadsBars(tx) : skeletonList(4),
 
-    el('h2', { class: 'section-title', text: 'Senaste transaktioner' }),
+    el('h2', { class: 'section-title', text: `Senaste transaktioner ${ar}` }),
     tx ? recentTable(tx) : skeletonList(3),
   );
 }
@@ -61,7 +61,7 @@ export async function renderOversikt(root, params) {
 function kostnadsBars(tx) {
   const byKategori = new Map();
   for (const t of tx) {
-    if (t.rikting !== 'outflow') continue;
+    if (t.riktning !== 'outflow') continue;
     byKategori.set(t.kategori, (byKategori.get(t.kategori) || 0) + Number(t.belopp || 0));
   }
   const items = [...byKategori.entries()]
@@ -95,10 +95,10 @@ function recentTable(tx) {
       el('tbody', {}, ...recent.map((t) => el('tr', {},
         el('td', { text: fmtDate(t.datum) }),
         el('td', { text: t.beskrivning || KATEGORIER[t.kategori] || t.kategori }),
-        el('td', {}, el('span', { class: `badge ${t.rikting === 'inflow' ? 'badge-in' : 'badge-out'}`,
+        el('td', {}, el('span', { class: `badge ${t.riktning === 'inflow' ? 'badge-in' : 'badge-out'}`,
           text: KATEGORIER[t.kategori] || t.kategori })),
-        el('td', { class: `num ${t.rikting === 'inflow' ? 'pos' : 'neg'}`,
-          text: `${t.rikting === 'inflow' ? '+' : '−'}${fmtKr(t.belopp)}` })))))));
+        el('td', { class: `num ${t.riktning === 'inflow' ? 'pos' : 'neg'}`,
+          text: `${t.riktning === 'inflow' ? '+' : '−'}${fmtKr(t.belopp)}` })))))));
 }
 
 function renderOversiktReset(root, params) {

@@ -1,20 +1,29 @@
 // views/ekonomi.js — transaktioner: filter, tabell, CRUD, bulk-avgift, CSV-import.
 import { el, errorBox, skeletonList, emptyState, openDrawer, field, formDataJson, toast,
-  fmtKr, fmtDate, fmtNum, monthLabel, KATEGORIER, INTAKTSKAT } from '../ui.js';
+  fmtKr, fmtDate, fmtNum, monthLabel, MANADER, KATEGORIER, INTAKTSKAT } from '../ui.js';
 import { api } from '../api.js';
+import { yearsPresent, invalidateYears } from '../years.js';
 
-const state = { ar: '', manad: '', enhet: '', rikting: '' };
+// `riktning` = the row/body field name (TxIn). The QUERY filter is spelled `rikting`
+// per docs/ARCHITECTURE.md §API — that spelling is the contract and stays.
+const state = { ar: '', manad: '', enhet: '', riktning: '' };
 let unitLabels = new Map(); // senaste lägeshetsmappen, för om-laddning efter bulk/import
 
 export async function renderEkonomi(root, params) {
-  if (!state.ar) state.ar = String(params.ar || '');
   let units = [];
+  let years = [];
   try {
     const res = await api('/units');
     units = res?.items || [];
   } catch { /* enhetsfelet visas i transaktionsladdningen */ }
+  try {
+    years = await yearsPresent();
+  } catch { /* tomdatum: filtret får bara "Alla år" */ }
   const unitLabel = new Map(units.map((u) => [u.id, u.beteckning]));
   unitLabels = unitLabel;
+  // Årsvalet måste finnas i datat — annars fallback till "Alla år".
+  if (state.ar && !years.includes(Number(state.ar))) state.ar = '';
+  if (!state.ar && years.includes(Number(params.ar))) state.ar = String(params.ar);
 
   root.append(el('div', { class: 'card' },
     el('div', { class: 'card-header' },
@@ -25,33 +34,40 @@ export async function renderEkonomi(root, params) {
         el('button', { class: 'btn', type: 'button', text: 'Importera CSV', onclick: () => openImportForm(root, params) }),
         el('button', { class: 'btn', type: 'button', text: 'Boka avgifter', onclick: () => openBulkForm(root, params) }),
         el('button', { class: 'btn btn-primary', type: 'button', text: 'Ny transaktion', onclick: () => openTxForm(null, root, params, unitLabel) }))),
-    filterRow(unitLabel, root, params),
+    filterRow(unitLabel, root, params, years),
     el('div', { id: 'tx-body' }, skeletonList(8))));
 
   loadTable(root, params, unitLabel);
 }
 
-function filterRow(unitLabel, root, params) {
-  const years = [params.ar - 2, params.ar - 1, params.ar, params.ar + 1].map(String);
+// After any mutation: re-read which years exist and rebuild the view (filter options
+// and table come from the same data, so they stay in sync — one mechanism).
+function refresh(root, params) {
+  invalidateYears();
+  root.replaceChildren();
+  renderEkonomi(root, params);
+}
+
+function filterRow(unitLabel, root, params, years = []) {
   const set = (key) => (ev) => { state[key] = ev.target.value; loadTable(root, params, unitLabel); };
   return el('form', { class: 'form-grid', style: 'margin-bottom:var(--space-5)', role: 'search',
       'aria-label': 'Filter för transaktioner', onsubmit: (ev) => ev.preventDefault() },
     fieldWrap(field({ name: 'f_ar', label: 'År', type: 'select', value: state.ar,
-      options: [{ value: '', label: 'Alla år' }, ...years.map((y) => ({ value: y, label: y }))] }),
+      options: [{ value: '', label: 'Alla år' }, ...years.map((y) => ({ value: String(y), label: String(y) }))] }),
       'onchange', set('ar')),
     fieldWrap(field({ name: 'f_manad', label: 'Månad', type: 'select', value: state.manad,
       options: [{ value: '', label: 'Alla månader' },
-        ...Array.from({ length: 12 }, (_, i) => ({ value: String(i + 1), label: monthLabel(`2000-${String(i + 1).padStart(2, '0')}`) }))] }),
+        ...MANADER.map((name, i) => ({ value: String(i + 1), label: name }))] }),
       'onchange', set('manad')),
     fieldWrap(field({ name: 'f_enhet', label: 'Lägenhet', type: 'select', value: state.enhet,
       options: [{ value: '', label: 'Alla lägenheter' },
         ...[...unitLabel.entries()].sort((a, b) => a[1].localeCompare(b[1], 'sv', { numeric: true }))
           .map(([id, b]) => ({ value: String(id), label: b }))] }),
       'onchange', set('enhet')),
-    fieldWrap(field({ name: 'f_rikting', label: 'Riktning', type: 'select', value: state.rikting,
+    fieldWrap(field({ name: 'f_riktning', label: 'Riktning', type: 'select', value: state.riktning,
       options: [{ value: '', label: 'Inflöde + utflöde' },
         { value: 'inflow', label: 'Endast inflöde' }, { value: 'outflow', label: 'Endast utflöde' }] }),
-      'onchange', set('rikting')));
+      'onchange', set('riktning')));
 }
 
 function fieldWrap(node, evName, handler) {
@@ -68,7 +84,7 @@ async function loadTable(root, params, unitLabel) {
   if (state.ar) q.set('ar', state.ar);
   if (state.manad) q.set('manad', state.manad);
   if (state.enhet) q.set('enhet', state.enhet);
-  if (state.rikting) q.set('rikting', state.rikting);
+  if (state.riktning) q.set('rikting', state.riktning); // queryparam stavas rikting per arkitekturkontraktet
   const qs = q.toString();
   let data;
   try {
@@ -104,19 +120,19 @@ async function loadTable(root, params, unitLabel) {
         el('tbody', {}, ...items.map((t) => el('tr', {},
           el('td', { text: fmtDate(t.datum) }),
           el('td', { text: t.beskrivning || '—' }),
-          el('td', {}, el('span', { class: `badge ${t.rikting === 'inflow' ? 'badge-in' : 'badge-out'}`,
+          el('td', {}, el('span', { class: `badge ${t.riktning === 'inflow' ? 'badge-in' : 'badge-out'}`,
             text: KATEGORIER[t.kategori] || t.kategori })),
           el('td', { text: t.unit_id != null ? (unitLabel.get(t.unit_id) || `#${t.unit_id}`) : '—' }),
           el('td', { class: 'small', text: t.referens || '—' }),
-          el('td', { class: `num ${t.rikting === 'inflow' ? 'pos' : 'neg'}`,
-            text: `${t.rikting === 'inflow' ? '+' : '−'}${fmtKr(t.belopp)}` }),
+          el('td', { class: `num ${t.riktning === 'inflow' ? 'pos' : 'neg'}`,
+            text: `${t.riktning === 'inflow' ? '+' : '−'}${fmtKr(t.belopp)}` }),
           el('td', { class: 'num' }, el('div', { class: 'row-actions' },
             el('button', { class: 'icon-btn', type: 'button', 'aria-label': `Redigera transaktion ${fmtDate(t.datum)} ${fmtKr(t.belopp)}`,
               text: '✎', onclick: () => openTxForm(t, root, params, unitLabel) }),
             el('button', { class: 'icon-btn danger', type: 'button', 'aria-label': `Ta bort transaktion ${fmtDate(t.datum)} ${fmtKr(t.belopp)}`,
               text: '🗑', onclick: async () => {
                 if (!window.confirm(`Ta bort transaktionen ${fmtDate(t.datum)} · ${fmtKr(t.belopp)}?`)) return;
-                try { await api(`/transactions/${t.id}`, { method: 'DELETE' }); toast('Transaktionen borttagen.'); loadTable(root, params, unitLabel); }
+                try { await api(`/transactions/${t.id}`, { method: 'DELETE' }); toast('Transaktionen borttagen.'); refresh(root, params); }
                 catch (err) { window.alert(`Kunde inte ta bort: ${err.message}`); }
               } })))))),
         el('tfoot', {}, el('tr', {},
@@ -139,8 +155,8 @@ function openTxForm(tx, root, params, unitLabel) {
         value: t.datum || new Date().toISOString().slice(0, 10) }),
       field({ name: 'belopp', label: 'Belopp (kr, positift)', type: 'number', step: '0.01',
         inputmode: 'decimal', required: true, value: t.belopp ?? '' }),
-      field({ name: 'rikting', label: 'Riktning', type: 'select', required: true,
-        value: t.rikting || 'outflow',
+      field({ name: 'riktning', label: 'Riktning', type: 'select', required: true,
+        value: t.riktning || 'outflow',
         options: [{ value: 'inflow', label: 'Inflöde' }, { value: 'outflow', label: 'Utflöde' }] }),
       field({ name: 'kategori', label: 'Kategori', type: 'select', required: true,
         value: t.kategori || 'ovrigt', options: inKats.concat(outKats) }),
@@ -170,7 +186,7 @@ function openTxForm(tx, root, params, unitLabel) {
       else await api('/transactions', { method: 'POST', body: data });
       drawer.close();
       toast(tx ? 'Transaktionen uppdaterad.' : 'Transaktion sparad.');
-      loadTable(root, params, unitLabel);
+      refresh(root, params);
     } catch (err) {
       errBox.replaceChildren(errorBox(err.message));
     }
@@ -204,7 +220,7 @@ function openBulkForm(root, params) {
         manad: data.manad, pris_per_m2: Number(String(data.pris_per_m2).replace(',', '.')) } });
       drawer.close();
       toast(`${res?.created ?? 0} avgifter bokförda för ${monthLabel(data.manad)}.`);
-      loadTable(root, params, unitLabels);
+      refresh(root, params);
     } catch (err) {
       errBox.replaceChildren(errorBox(err.message));
     }
@@ -240,7 +256,7 @@ function openImportForm(root, params) {
         text: `Importerade ${fmtNum(res?.imported ?? 0)} rader.` +
           (skipped ? ` ${fmtNum(skipped)} rader hoppades över (felaktigt datum, okänd kategori eller okänd enhet).` : '') }));
       toast('Import klar.');
-      loadTable(root, params, unitLabels);
+      refresh(root, params);
     } catch (err) {
       errBox.replaceChildren(errorBox(err.message));
     }

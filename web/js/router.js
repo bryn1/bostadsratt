@@ -1,7 +1,8 @@
 // router.js — hash router + global bokslutsår parameter.
 // Routes: #/oversikt #/enheter #/medlemmar #/ekonomi #/kalkyl #/arsredovisning[?ar=YYYY]
-import { el } from './ui.js';
-import { api } from './api.js';
+// Okänd route → egen "Sidan hittades inte"-vy (DA F9). Routebyte stänger öppna paneler (DA F10).
+import { el, closeAllDrawers } from './ui.js';
+import { yearsPresent, onYearsChanged } from './years.js';
 import { renderOversikt } from './views/oversikt.js';
 import { renderEnheter } from './views/enheter.js';
 import { renderMedlemmar } from './views/medlemmar.js';
@@ -35,36 +36,44 @@ export function setAr(ar) {
 function syncArSelect() {
   const sel = document.getElementById('ar-select');
   if (!sel) return;
-  if (![...sel.options].some((o) => o.value === String(getAr()))) {
-    sel.append(el('option', { value: String(getAr()), text: String(getAr()) }));
-  }
-  sel.value = String(getAr());
-}
-
-export function navigate(hash) {
-  if (location.hash === hash) render();
-  else location.hash = hash;
+  const value = String(getAr());
+  if ([...sel.options].some((o) => o.value === value)) sel.value = value;
 }
 
 function parseHash() {
   const raw = (location.hash || '#/oversikt').replace(/^#\/?/, '');
   const [routePart, queryPart] = raw.split('?');
-  const route = ROUTES.find((r) => r.hash === routePart) || ROUTES[0];
+  const route = ROUTES.find((r) => r.hash === routePart)
+    || (routePart === '' ? ROUTES[0] : null);
   const params = Object.fromEntries(new URLSearchParams(queryPart || ''));
   params.ar = Number(params.ar) || getAr();
-  return { route, params };
+  return { route, params, raw };
 }
 
+function notFoundView(raw) {
+  return el('div', { class: 'card', style: 'text-align:center;padding:var(--space-16) var(--space-6)' },
+    el('h1', { text: 'Sidan hittades inte' }),
+    el('p', { class: 'muted', style: 'margin:var(--space-3) auto var(--space-6)',
+      text: `Adressen “#/${String(raw || '').split('?')[0]}” finns inte i administrationen.` }),
+    el('a', { class: 'btn btn-primary', href: '#/oversikt', text: 'Till Översikt' }));
+}
+
+// Årsvalen hämtas från datat — inga påhittade år (DA F8).
 async function loadArOptions() {
   const sel = document.getElementById('ar-select');
-  const years = new Set([defaultAr, defaultAr - 1, defaultAr - 2]);
+  if (!sel) return;
+  let years = [];
   try {
-    const bokslut = await api('/bokslut');
-    for (const row of bokslut?.items || []) if (Number.isFinite(Number(row.ar))) years.add(Number(row.ar));
-  } catch { /* API unreachable: fallback years above */ }
-  const sorted = [...years].sort((a, b) => b - a);
-  sel.replaceChildren(...sorted.map((y) => el('option', { value: String(y), text: String(y) })));
-  sel.value = String(getAr());
+    years = await yearsPresent();
+  } catch { /* servern svarar inte */ }
+  if (!years.length) years = [defaultAr];
+  let ar = getAr();
+  if (!years.includes(ar)) {
+    ar = years.includes(defaultAr) ? defaultAr : years[0];
+    localStorage.setItem(AR_KEY, String(ar));
+  }
+  sel.replaceChildren(...years.map((y) => el('option', { value: String(y), text: String(y) })));
+  sel.value = String(ar);
 }
 
 function buildTabs() {
@@ -73,15 +82,26 @@ function buildTabs() {
     el('li', {}, el('a', { href: `#/${r.hash}`, 'data-hash': r.hash, text: r.label }))));
 }
 
-async function render() {
-  const { route, params } = parseHash();
-  document.title = `${route.label} — BRF Syrsan`;
+function markActiveTab(hash) {
   for (const a of document.querySelectorAll('#tabs a')) {
-    if (a.dataset.hash === route.hash) a.setAttribute('aria-current', 'page');
+    if (a.dataset.hash === hash) a.setAttribute('aria-current', 'page');
     else a.removeAttribute('aria-current');
   }
+}
+
+async function render() {
+  closeAllDrawers(); // route change stänger öppna dialoger (DA F10)
+  const { route, params, raw } = parseHash();
   const mount = document.getElementById('view');
   mount.replaceChildren();
+  if (!route) {
+    document.title = 'Sidan hittades inte — BRF Syrsan';
+    markActiveTab(null);
+    mount.append(notFoundView(raw));
+    return;
+  }
+  document.title = `${route.label} — BRF Syrsan`;
+  markActiveTab(route.hash);
   try {
     await route.render(mount, params);
   } catch (err) {
@@ -93,20 +113,13 @@ async function render() {
 
 async function init() {
   buildTabs();
-  // Vald år: senaste bokslut, annars senaste transaktionsår, annars nuvarande år.
+  // Vald år = senaste året som faktiskt finns i datat (bokslut + transaktioner).
   try {
-    const bokslut = await api('/bokslut');
-    const ar = Math.max(...(bokslut?.items || []).map((b) => Number(b.ar)).filter(Number.isFinite), 0);
-    if (ar > 0) defaultAr = ar;
-  } catch { /* körs inte ännu — fallback */ }
-  if (defaultAr === new Date().getFullYear()) {
-    try {
-      const tx = await api('/transactions?manad=12');
-      const ar = Math.max(...(tx?.items || []).map((t) => Number(String(t.datum).slice(0, 4))).filter(Number.isFinite), 0);
-      if (ar > 0) defaultAr = ar;
-    } catch { /* fallback */ }
-  }
+    const years = await yearsPresent();
+    if (years.length) defaultAr = years[0];
+  } catch { /* körs inte ännu — fallback nuvarande år */ }
   if (!Number(Number(localStorage.getItem(AR_KEY)) || 0)) localStorage.setItem(AR_KEY, String(defaultAr));
+  onYearsChanged(() => { loadArOptions(); }); // nyåriga bokföringar uppdaterar väljaren
   await loadArOptions();
   const sel = document.getElementById('ar-select');
   sel.addEventListener('change', () => setAr(Number(sel.value) || defaultAr));

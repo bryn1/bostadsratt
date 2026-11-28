@@ -34,6 +34,12 @@ export const fmtNum = (n) => numInt.format(safe(n));
 export const fmtPct = (n) => `${num1.format(safe(n))} %`;
 export const fmtDate = (s) => (typeof s === 'string' && s ? s.slice(0, 10) : '—');
 
+// Month names without a year — filter labels must not carry a placeholder year (DA F11).
+export const MANADER = [
+  'januari', 'februari', 'mars', 'april', 'maj', 'juni',
+  'juli', 'augusti', 'september', 'oktober', 'november', 'december',
+];
+
 export function monthLabel(ym) {
   if (typeof ym !== 'string' || !/^\d{4}-\d{2}$/.test(ym)) return ym || '—';
   const [y, m] = ym.split('-').map(Number);
@@ -130,9 +136,17 @@ export function formDataJson(form) {
 
 // ---------- Drawer (native dialog → focus trap, Esc, backdrop click closes) ----------
 
+const openDrawers = new Set();
+
+// Route changes close any open dialog (DA F10) — the router calls this before rendering.
+export function closeAllDrawers() {
+  for (const dlg of [...openDrawers]) if (dlg.open) dlg.close();
+}
+
 export function openDrawer(title, contentNode) {
   const root = document.getElementById('drawer-root');
   const dlg = el('dialog', { class: 'drawer', 'aria-modal': 'true', 'aria-label': title });
+  openDrawers.add(dlg);
   const body = el('div', { class: 'drawer-body' });
   const inner = el('div', { class: 'drawer-inner' },
     el('div', { class: 'drawer-head' },
@@ -142,7 +156,7 @@ export function openDrawer(title, contentNode) {
   body.append(contentNode);
   dlg.append(inner);
   dlg.addEventListener('click', (ev) => { if (ev.target === dlg) close(); });
-  dlg.addEventListener('close', () => { dlg.remove(); });
+  dlg.addEventListener('close', () => { openDrawers.delete(dlg); dlg.remove(); });
   root.append(dlg);
   dlg.showModal();
   (dlg.querySelector('input, select, textarea, button.btn') || dlg).focus();

@@ -1,6 +1,7 @@
 // views/redovisning.js — årsredovisning: RR/BR/nyckeltal/berättelse, jämförelse, utskrift, export.
-import { el, errorBox, skeletonList, emptyState, fmtKr, fmtKr2, fmtNum } from '../ui.js';
+import { el, errorBox, skeletonList, emptyState, field, toast, fmtKr, fmtKr2 } from '../ui.js';
 import { api } from '../api.js';
+import { yearsPresent } from '../years.js';
 
 const NYCKELTAL_LABEL = {
   resultat_per_m2: 'Resultat per m²',
@@ -17,6 +18,10 @@ const SECTIONS = [
 
 export async function renderRedovisning(root, params) {
   const ar = Number(params.ar) || new Date().getFullYear();
+  let years = [];
+  try {
+    years = await yearsPresent();
+  } catch { /* servern svarar inte — väljaren får bara detta år */ }
   root.append(el('div', { class: 'card' },
     el('div', { class: 'card-header' },
       el('div', {},
@@ -24,7 +29,7 @@ export async function renderRedovisning(root, params) {
         el('p', { class: 'sub', text: 'BRF Syrsan i Helsingborg · org.nr 743000-2076 · Klockaregatan 2 b, 252 49 Helsingborg' })),
       el('div', { class: 'actions no-print' },
         el('label', { class: 'small muted', for: 'doc-ar', text: 'År' }),
-        arSelect(ar),
+        arSelect(ar, years),
         el('a', { class: 'btn', href: `/api/redovisning/${ar}/export.json`, download: '', text: 'Export JSON' }),
         el('a', { class: 'btn', href: `/api/redovisning/${ar}/export.csv`, download: '', text: 'Export CSV' }),
         el('button', { class: 'btn btn-primary', type: 'button', text: 'Skriv ut (A4)',
@@ -54,10 +59,11 @@ export async function renderRedovisning(root, params) {
       el('header', { class: 'doc-head' },
         el('p', { class: 'doc-title', text: `Årsredovisning ${ar}` }),
         el('p', { class: 'small muted', text: 'Bostadsrättsföreningen Syrsan i Helsingborg · org.nr 743000-2076 · registrerad 1942' })),
-      section('rr', 'Resultaträkning', rrTable(doc.resultatrakning || [], doc.jamforelse?.prior_year)),
+      section('rr', 'Resultaträkning', rrTable(doc.resultatrakning || [], priorRows(doc.jamforelse))),
       section('br', 'Balansräkning', rowsTable(doc.balansrakning || [], 'Balansräkning')),
       section('nyckeltal', 'Nyckeltal', nyckeltalTable(doc.nyckeltal || {})),
-      section('berattelse', 'Förvaltningsberättelse', berattelse(doc.forvaltningsberattelse))));
+      section('berattelse', 'Förvaltningsberättelse',
+        berattelseBlock(ar, doc.forvaltningsberattelse, () => reload(root, params)))));
 
   select(SECTIONS[0][0]);
   function select(id) {
@@ -72,14 +78,26 @@ export async function renderRedovisning(root, params) {
   }
 }
 
+// Jämförelse enligt kontraktet: jamforelse.prior_year = [{rad,belopp}] (docs/ARCHITECTURE).
+// Tolererar tillfälligt en server som ännu keyar raderna på årstalssträng ('2023': [...]),
+// så tabellen visas redan mot den gamla backenden — kontraktsgrenen är den primära.
+function priorRows(jamforelse) {
+  if (Array.isArray(jamforelse?.prior_year)) return jamforelse.prior_year;
+  if (!jamforelse || typeof jamforelse !== 'object') return [];
+  for (const [key, val] of Object.entries(jamforelse)) {
+    if (/^\d{4}$/.test(key) && Array.isArray(val)) return val;
+  }
+  return [];
+}
+
 function section(id, title, content) {
   return el('section', { 'data-sec': id, role: 'tabpanel', 'aria-labelledby': `tab-${id}` },
     el('h2', { text: title }), content);
 }
 
-function arSelect(ar) {
-  const now = new Date().getFullYear();
-  const years = [now, now - 1, now - 2, now - 3, ar].filter((y, i, a) => a.indexOf(y) === i)
+function arSelect(ar, dataYears = []) {
+  // Bara år som faktiskt finns i datat (+ det valda, så URL:en aldrig blir tom).
+  const years = [...dataYears, ar].filter((y, i, a) => Number.isFinite(Number(y)) && a.indexOf(y) === i)
     .sort((a, b) => b - a);
   const sel = el('select', { id: 'doc-ar', 'aria-label': 'Visa årsredovisning för år',
     onchange: (ev) => { location.hash = `#/arsredovisning?ar=${ev.target.value}`; } },
@@ -150,11 +168,53 @@ function nyckeltalTable(n) {
       }))));
 }
 
-function berattelse(text) {
-  if (typeof text !== 'string' || !text.trim()) {
-    return emptyState({ title: 'Förvaltningsberättelse saknas', desc: 'Texten genereras från årets bokslutsdata.' });
+// Förvaltningsberättelsen är redigerbar (DoD: templerad text + editable).
+// Spara → PUT /api/redovisning/{ar}/berattelse {"text": str}; därefter hämtas
+// dokumentet på nytt så att sidan visar det som faktiskt finns lagrat.
+function berattelseBlock(ar, text, onSaved) {
+  const current = typeof text === 'string' ? text : '';
+  const wrap = el('div', {});
+
+  function view() {
+    const paras = current.split(/\n{1,}/).filter((p) => p.trim());
+    wrap.replaceChildren(
+      el('div', { class: 'form-actions no-print', style: 'justify-content:flex-start;margin-bottom:var(--space-3)' },
+        el('button', { class: 'btn small', type: 'button', text: 'Redigera', onclick: edit })),
+      ...(paras.length
+        ? paras.map((p) => el('p', { text: p.trim() }))
+        : [emptyState({
+            title: 'Förvaltningsberättelse saknas',
+            desc: 'Texten genereras från årets bokslutsdata. Du kan också skriva en egen.',
+            ctaLabel: 'Skriv berättelse', onCta: edit })]));
   }
-  return el('div', {}, ...text.split(/\n{1,}/).filter(Boolean).map((p) => el('p', { text: p.trim() })));
+
+  function edit() {
+    const ta = field({ name: 'berattelse', label: 'Förvaltningsberättelse', type: 'textarea',
+      value: current, id: 'berattelse-text' }).querySelector('textarea');
+    ta.setAttribute('aria-label', 'Text för förvaltningsberättelse');
+    const errBox = el('div', {});
+    const save = el('button', { class: 'btn btn-primary', type: 'submit', text: 'Spara' });
+    const form = el('form', { class: 'stack no-print', novalidate: true, onsubmit: async (ev) => {
+      ev.preventDefault();
+      errBox.replaceChildren();
+      save.disabled = true;
+      try {
+        await api(`/redovisning/${ar}/berattelse`, { method: 'PUT', body: { text: ta.value } });
+        toast('Förvaltningsberättelsen sparad.');
+        onSaved();
+      } catch (err) {
+        save.disabled = false;
+        errBox.replaceChildren(errorBox(err.message));
+      }
+    } }, ta, errBox,
+      el('div', { class: 'form-actions' },
+        el('button', { class: 'btn', type: 'button', text: 'Avbryt', onclick: view }), save));
+    wrap.replaceChildren(form);
+    ta.focus();
+  }
+
+  view();
+  return wrap;
 }
 
 function reload(root, params) {
