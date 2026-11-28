@@ -205,6 +205,7 @@ td.neg { color: var(--danger); }
 
 /* ---------- KPI grid + bars ---------- */
 .card-grid { display: grid; gap: var(--stack-gap); grid-template-columns: 1fr; }
+.card-grid > *, .split-2 > *, .stack > * { min-width: 0; } /* tables inside scroll via .table-wrapper, not stretch the grid */
 @media (min-width: 768px) { .card-grid { grid-template-columns: repeat(2, 1fr); } }
 @media (min-width: 1024px) { .card-grid { grid-template-columns: repeat(3, 1fr); } }
 .kpi { display: flex; flex-direction: column; gap: var(--space-1); }
