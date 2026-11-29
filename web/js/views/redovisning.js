@@ -1,6 +1,6 @@
 // views/redovisning.js — årsredovisning: RR/BR/nyckeltal/berättelse, jämförelse, utskrift, export.
 import { el, errorBox, skeletonList, emptyState, field, toast, fmtKr, fmtKr2 } from '../ui.js';
-import { api } from '../api.js';
+import { api, API_BASE } from '../api.js';
 import { yearsPresent } from '../years.js';
 
 const NYCKELTAL_LABEL = {
@@ -30,8 +30,8 @@ export async function renderRedovisning(root, params) {
       el('div', { class: 'actions no-print' },
         el('label', { class: 'small muted', for: 'doc-ar', text: 'År' }),
         arSelect(ar, years),
-        el('a', { class: 'btn', href: `/api/redovisning/${ar}/export.json`, download: '', text: 'Export JSON' }),
-        el('a', { class: 'btn', href: `/api/redovisning/${ar}/export.csv`, download: '', text: 'Export CSV' }),
+        el('a', { class: 'btn', href: `${API_BASE}/redovisning/${ar}/export.json`, download: '', text: 'Export JSON' }),
+        el('a', { class: 'btn', href: `${API_BASE}/redovisning/${ar}/export.csv`, download: '', text: 'Export CSV' }),
         el('button', { class: 'btn btn-primary', type: 'button', text: 'Skriv ut (A4)',
           onclick: () => window.print() }))),
     el('div', { id: 'red-body' }, skeletonList(10))));

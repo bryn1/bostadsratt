@@ -3,7 +3,20 @@
 // field-by-field, business details (409/404 strings) pass through, and raw JSON is
 // never shown to the user (DA F7).
 
-const BASE = '/api';
+// API_BASE — adressbas för alla fetch-anrop, härledd ur dokumentets URL-katalog
+// (location.pathname är utan hash och query, så hash-routes ändrar aldrig basen).
+// SPA:t kan därmed serveras under valfri path-prefix: katalogen '/' på rotdomänen
+// ger api-bas med prefixet api…, katalogen '/syrsan/' ger prefixet /syrsan/api…
+// Absoluta sökvägar i koden är förbjudna — alla anrop går via denna bas.
+function deriveDir() {
+  const p = location.pathname || '/';
+  return p.slice(0, p.lastIndexOf('/') + 1); // inkluderar avslutande '/'
+}
+
+export const API_BASE = `${deriveDir()}api`;
+
+// 'units' och '/units' ger samma anrop: API_BASE + '/' + path.
+export const apiUrl = (path) => `${API_BASE}/${String(path || '').replace(/^\/+/, '')}`;
 
 // Field names from the API body models → Swedish labels shown in error banners.
 const FIELD_LABELS = {
@@ -105,7 +118,7 @@ export async function api(path, opts = {}) {
   }
   let res;
   try {
-    res = await fetch(BASE + path, options);
+    res = await fetch(apiUrl(path), options);
   } catch {
     throw new Error('Kunde inte nå servern. Kontrollera att appen körs.');
   }

@@ -330,6 +330,55 @@ dialog.drawer::backdrop { background: rgba(0, 0, 0, 0.55); }
   .btn:active, .icon-btn:active { transform: none; }
 }
 
+/* ---------- Granskning (MC 12904.9 B) ---------- */
+.badge-ok { background: var(--success-surface); color: var(--success); }
+.badge-warn { background: var(--warning-surface); color: var(--warning); }
+.year-title { font-size: var(--text-md); font-weight: var(--font-bold); line-height: var(--lh-tight); }
+.invest-title { font-size: var(--text-sm); font-weight: var(--font-semibold); margin-top: var(--space-5); }
+.kpi-row {
+  display: grid; gap: var(--space-3) var(--space-5);
+  grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr));
+  margin-top: var(--space-4);
+}
+.kpi-row .kpi { display: flex; flex-direction: column; gap: var(--space-1); }
+.kpi-row .kpi-value { font-size: var(--text-md); }
+.bedo { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); margin-top: var(--space-4); }
+.bedo-head { font-weight: var(--font-semibold); }
+.bedo-item { display: inline-flex; align-items: center; gap: var(--space-2); }
+.legend { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-5); margin-bottom: var(--space-5); }
+.legend-head { font-size: var(--text-xs); font-weight: var(--font-semibold); color: var(--text-secondary); }
+.legend-item { font-size: var(--text-xs); color: var(--text-secondary); }
+.legend-band { font-family: var(--font-mono); font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.anm-list { display: flex; flex-direction: column; gap: var(--space-3); }
+.anm {
+  border: 1px solid var(--border-subtle);
+  border-left: 4px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface);
+}
+.anm-allvarlig { border-left-color: var(--danger); }
+.anm-varning { border-left-color: var(--warning); }
+.anm-info { border-left-color: var(--info); }
+.anm-head { display: flex; align-items: center; gap: var(--space-3); margin-bottom: var(--space-2); }
+.anm-text { overflow-wrap: anywhere; }
+.anm-meta { font-size: var(--text-xs); color: var(--text-secondary); margin-top: var(--space-2); font-variant-numeric: tabular-nums; }
+.begr { color: var(--text-secondary); font-size: var(--text-xs); padding-left: var(--space-5); margin: 0; display: flex; flex-direction: column; gap: var(--space-2); overflow-wrap: anywhere; }
+
+/* ---------- Smala skärmar: Belopp alltid synligt (MC 12904.9 C) ----------
+   Under 480px ryms inte alla kolumner i transaktionstabellerna; Kategori,
+   Lägenhet och Referens markeras .col-wide och döljs så Datum, Beskrivning
+   och Belopp (+ åtgärder) alltid syns utan horisontell rullning. */
+@media (max-width: 480px) {
+  .table-wrapper .col-wide { display: none; }
+  /* Kvarvarande kolumner måste klara 375px utan horisontell rullning:
+   tätare celler, mindre tabelltypsnitt, rubriker får brytas, små åtgärdsknappar. */
+  .table-wrapper table { font-size: var(--text-xs); }
+  .table-wrapper th, .table-wrapper td { padding-inline: var(--space-1); }
+  .table-wrapper thead th { white-space: normal; }
+  .table-wrapper .row-actions .icon-btn { width: 28px; height: 28px; }
+}
+
 /* ---------- Print: A4 redovisning, chrome hidden ---------- */
 @media print {
   @page { size: A4; margin: 15mm; }

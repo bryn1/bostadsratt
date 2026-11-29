@@ -8,6 +8,7 @@ import { renderEnheter } from './views/enheter.js';
 import { renderMedlemmar } from './views/medlemmar.js';
 import { renderEkonomi } from './views/ekonomi.js';
 import { renderKalkyl } from './views/kalkyl.js';
+import { renderGranskning } from './views/granskning.js';
 import { renderRedovisning } from './views/redovisning.js';
 
 const ROUTES = [
@@ -16,6 +17,7 @@ const ROUTES = [
   { hash: 'medlemmar', label: 'Medlemmar', render: renderMedlemmar },
   { hash: 'ekonomi', label: 'Ekonomi', render: renderEkonomi },
   { hash: 'kalkyl', label: 'Kalkyl', render: renderKalkyl },
+  { hash: 'granskning', label: 'Granskning', render: renderGranskning },
   { hash: 'arsredovisning', label: 'Årsredovisning', render: renderRedovisning },
 ];
 

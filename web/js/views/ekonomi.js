@@ -112,18 +112,18 @@ async function loadTable(root, params, unitLabel) {
         el('thead', {}, el('tr', {},
           el('th', { scope: 'col', text: 'Datum' }),
           el('th', { scope: 'col', text: 'Beskrivning' }),
-          el('th', { scope: 'col', text: 'Kategori' }),
-          el('th', { scope: 'col', text: 'Lägenhet' }),
-          el('th', { scope: 'col', text: 'Referens' }),
+          el('th', { scope: 'col', class: 'col-wide', text: 'Kategori' }),
+          el('th', { scope: 'col', class: 'col-wide', text: 'Lägenhet' }),
+          el('th', { scope: 'col', class: 'col-wide', text: 'Referens' }),
           el('th', { scope: 'col', class: 'num', text: 'Belopp' }),
           el('th', { scope: 'col', class: 'num', text: 'Åtgärder' }))),
         el('tbody', {}, ...items.map((t) => el('tr', {},
           el('td', { text: fmtDate(t.datum) }),
           el('td', { text: t.beskrivning || '—' }),
-          el('td', {}, el('span', { class: `badge ${t.riktning === 'inflow' ? 'badge-in' : 'badge-out'}`,
+          el('td', { class: 'col-wide' }, el('span', { class: `badge ${t.riktning === 'inflow' ? 'badge-in' : 'badge-out'}`,
             text: KATEGORIER[t.kategori] || t.kategori })),
-          el('td', { text: t.unit_id != null ? (unitLabel.get(t.unit_id) || `#${t.unit_id}`) : '—' }),
-          el('td', { class: 'small', text: t.referens || '—' }),
+          el('td', { class: 'col-wide', text: t.unit_id != null ? (unitLabel.get(t.unit_id) || `#${t.unit_id}`) : '—' }),
+          el('td', { class: 'small col-wide', text: t.referens || '—' }),
           el('td', { class: `num ${t.riktning === 'inflow' ? 'pos' : 'neg'}`,
             text: `${t.riktning === 'inflow' ? '+' : '−'}${fmtKr(t.belopp)}` }),
           el('td', { class: 'num' }, el('div', { class: 'row-actions' },
@@ -135,11 +135,13 @@ async function loadTable(root, params, unitLabel) {
                 try { await api(`/transactions/${t.id}`, { method: 'DELETE' }); toast('Transaktionen borttagen.'); refresh(root, params); }
                 catch (err) { window.alert(`Kunde inte ta bort: ${err.message}`); }
               } })))))),
-        el('tfoot', {}, el('tr', {},
+        // Summeringsraden har colspan som inte får följa med under 480px (då döljs
+        // <tfoot> som en .col-wide) — summeringen finns redan i raden under tabellen.
+        el('tfoot', { class: 'col-wide' }, el('tr', {},
           el('td', { colspan: '5', text: `${fmtNum(items.length)} transaktioner` }),
           el('td', { class: 'num', text: `+${fmtKr(sumIn)} / −${fmtKr(sumOut)}` }),
           el('td', { class: 'num', text: `=${fmtKr(sumIn - sumOut)}` }))))),
-    el('p', { class: 'small muted', text: `Summa inflöde ${fmtKr(sumIn)} · utflöde ${fmtKr(sumOut)} · resultat ${fmtKr(sumIn - sumOut)}.` }));
+    el('p', { class: 'small muted', text: `${fmtNum(items.length)} transaktioner · summa inflöde ${fmtKr(sumIn)} · utflöde ${fmtKr(sumOut)} · resultat ${fmtKr(sumIn - sumOut)}.` }));
 }
 
 // ---------- Transaktionsform ----------
