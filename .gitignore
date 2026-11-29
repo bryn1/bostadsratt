@@ -3,3 +3,4 @@ __pycache__/
 bostadsratt.db
 *.db-wal
 *.db-shm
+.audits/
