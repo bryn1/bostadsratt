@@ -58,6 +58,8 @@ export async function renderKalkyl(root, params) {
             : `${diff >= 0 ? '+' : '−'}${fmtKrPerM2(Math.abs(diff))}`,
             diff === null ? undefined : (diff > 0.005 ? 'avgiften bör höjas' : diff < -0.005 ? 'avgiften kan sänkas' : 'av vikt'))),
 
+        engangsinvesteringarBlock(k.engangsinvesteringar),
+
         el('section', { class: 'card' },
           el('h2', { class: 'section-title', style: 'margin-top:0', text: 'Kostnad per m² och månad' }),
           bars.length ? barChart(bars) : el('p', { class: 'muted', text: 'Underlag saknas.' }),
@@ -92,6 +94,20 @@ function antagandenPanel(a) {
 const antRow = (label, value) => el('div', { style: 'display:flex;justify-content:space-between;gap:var(--space-3)' },
   el('dt', { class: 'muted small', text: label }),
   el('dd', { style: 'margin:0;font-family:var(--font-mono)', text: value }));
+
+// Engångsinvesteringar (>= 50 000 kr) undantas ur rekommendationsformeln (domain.py) —
+// kontexten visas så ägaren ser att skärmen inte fördiger de stora engångsposterna (DA-c4 P1).
+function engangsinvesteringarBlock(e) {
+  const antal = Number(e?.antal);
+  if (!Number.isFinite(antal) || antal <= 0) return null;
+  const belopp = Number(e?.belopp_kr);
+  return el('section', { class: 'card' },
+    el('h2', { class: 'section-title', style: 'margin-top:0', text: 'Engångsinvesteringar som inte ingår i rekommendationen' }),
+    el('dl', { style: 'display:grid;gap:var(--space-3);margin:0' },
+      antRow('Sammanlagt belopp', Number.isFinite(belopp) ? fmtKr(belopp) : '—'),
+      antRow('Antal poster', `${fmtNum(antal)} st`)),
+    el('p', { class: 'small muted', text: 'Större engångsposter för underhåll och investeringar, 50 000 kr eller mer, är undantagna ur rekommendationen så att den bara visar föreningens återkommande kostnad. Finansiera dem i stället med avgiftsökning eller föreningens reserve. I 5-år prognosisen ingår fortfarande dessa poster i resultatet, och låneskulden amorteras därför endast under år med positivt resultat.' }));
+}
 
 function rantaTable(rs) {
   const rows = [
