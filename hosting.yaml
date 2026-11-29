@@ -1,15 +1,17 @@
 {
   "_comment": [
-    "vm106 hosting config -- bryn1/bostadsratt. Strict JSON (no yaml lib; comments only here).",
+    "vm106 hosting config -- bryn1/bostadsratt, published as sibbamala.com/syrsan.",
+    "Strict JSON (no yaml lib; comments only here).",
     "service: app/server.py runs the FastAPI app (JSON API + vanilla ES-module SPA from web/)",
     "on 0.0.0.0:$PORT.",
-    "LIMITATION: single-admin tool, NO AUTH -- LAN/local only until a login exists; do not",
-    "publish before an auth gate is in place (see README LIMITATIONER).",
+    "ACCESS: door token gate -- SYRSAN_DOOR_TOKEN env (root-owned env file on vm106, never in",
+    "git) gates all routes via cookie syrsan_door; unset = open (local/LAN dev only).",
+    "PUBLISH_MODE=1 without the token refuses to start (fail closed). README LIMITATIONER.",
     "All seeded content is fictional demo data (BRF Syrsan), auto-created on first start."
   ],
-  "name": "bostadsratt",
+  "name": "syrsan",
   "type": "service",
-  "root": "apps/bostadsratt",
+  "root": "apps/syrsan",
   "exec": "app/server.py",
-  "port": 8161
+  "port": 8171
 }
