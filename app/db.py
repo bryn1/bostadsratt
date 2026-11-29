@@ -67,6 +67,17 @@ _SEED_MEMBERS = [
 ]
 _AVGIFT_PRIS = {2023: 37.0, 2024: 40.0, 2025: 43.0}  # kr/m2/man — verklig BRF-nivå (30–50)
 _AREAL_TOTAL = sum(sum(row) for row in _SEED_AREAS)
+# Granskningsdemo (cycle 2): utflöden som triggar mönsterflaggorna i /api/granskning —
+# (datum, belopp, kategori, beskrivning, referens). Allt fabricerad demo, " (demo)"-suffix.
+_GRANSKNING_SEED = [
+    ("2023-06-01", 96000.0, "forvaltning", "Ombudservice 2023 (demo)", "FAKT-2023-064"),
+    ("2023-09-15", 480000.0, "underhall", "Stambyte vägar, etapp 1 (demo)", "FAKT-2023-118"),
+    ("2024-05-12", 520000.0, "underhall", "Fasadrenovering — slutbetalning (demo)", None),
+    ("2024-12-20", 495000.0, "underhall", "Byte fönster väster (demo)", "FAKT-2024-203"),
+    ("2025-03-18", 62500.0, "underhall", "Extra arbete plåtslagare (demo)", "FAKT-2025-071"),
+    ("2025-05-14", 62500.0, "underhall", "Extra arbete plåtslagare (demo)", "FAKT-2025-112"),
+    ("2025-08-19", 62500.0, "underhall", "Extra arbete plåtslagare (demo)", "FAKT-2025-166"),
+]
 
 
 def db_path():
@@ -122,6 +133,10 @@ def seed(conn):
         conn.execute("INSERT INTO rights (unit_id, member_id, fr_o_t, t_o_m) VALUES (?,?,?,NULL)",
                      (unit_ids[f"{k // 6 + 1}/{k % 6 + 1}"], cur.lastrowid, m[4]))
     _seed_tx(conn, unit_ids)
+    for d, belopp, kat, beskr, ref in _GRANSKNING_SEED:
+        conn.execute("INSERT INTO transactions (datum, belopp, riktning, kategori, beskrivning, "
+                     "referens) VALUES (?,?,?,?,?,?)",
+                     (d, belopp, "outflow", kat, beskr, ref))
     # bokslut: resultat följer den såddade tx; EK = tillg - skuld (2023: 1,70 M, 2024: 2,05 M).
     conn.execute("INSERT INTO bokslut (ar, summa_tillgangar, summa_skulder, resultat, "
                  "ovriga_nyckeltal_json) VALUES (?,?,?,?,?)",

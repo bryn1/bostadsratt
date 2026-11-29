@@ -117,7 +117,8 @@ def test_redovisning_2024_rows():
     assert rr["Övriga intäkter"] == 24000.0
     assert rr["Summa intäkter"] == round(2400 * 40 * 12 + 24000, 2)
     assert rr["Resultat"] == round(rr["Summa intäkter"] - rr["Summa kostnader"], 2)
-    assert 100000 < rr["Resultat"] < 200000  # plausibel, lätt positivt resultat (amorterbart)
+    # seed cycle 2: 2024 bär granskningsdemo-investeringarna (520 t + 495 t) -> negativt resultat
+    assert -900_000 < rr["Resultat"] < -800_000
     assert len(d["balansrakning"]) == 3
     assert {"resultat_per_m2", "eget_kapital_per_m2", "belaningsgrad"} <= set(d["nyckeltal"])
     assert "Syrsan" in d["forvaltningsberattelse"]
@@ -251,3 +252,22 @@ def test_csv_import_bad_date_skipped_not_booked():
     got = client.get("/api/transactions", params={"manad": "2027-05"}).json()["items"]
     assert len(got) == 1 and got[0]["referens"] == "Z"
     client.delete(f"/api/transactions/{got[0]['id']}")
+
+
+# --- N1: manad-parametern tar både YYYY-MM och månadsnummer 1–12 -------------------
+
+def test_manad_filter_number_and_yyyy_mm():
+    r = client.get("/api/transactions", params={"ar": 2024, "manad": 6})
+    assert r.status_code == 200
+    items = r.json()["items"]
+    assert items and all(t["datum"].startswith("2024-06") for t in items)
+    r2 = client.get("/api/transactions", params={"manad": "2024-06"})
+    assert {t["id"] for t in r2.json()["items"]} == {t["id"] for t in items}
+    r3 = client.get("/api/transactions", params={"manad": "12"}).json()["items"]
+    assert all(t["datum"][5:7] == "12" for t in r3) and len(r3) > len(items)
+
+
+def test_manad_filter_bad_values_422():
+    for bad in ("13", "0", "-1", "2024-13", "2024-00", "abc", "2024-6", "6.5", "202406"):
+        r = client.get("/api/transactions", params={"manad": bad})
+        assert r.status_code == 422, bad

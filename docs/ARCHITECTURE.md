@@ -84,10 +84,11 @@ CREATE TABLE assumptions (
 | GET `/members` | — | items: member rows (+`units:[beteckning]`) |
 | POST `/members` · PUT/DELETE `/members/{id}` | member / — | same pattern |
 | GET `/rights` · POST `/rights` · PUT/DELETE `/rights/{id}` | right w/o id / — | same pattern |
-| GET `/transactions?ar=&manad=&enhet=&rikting=` | — | items + `{"sum_inflow","sum_outflow"}` |
+| GET `/transactions?ar=&manad=&enhet=&rikting=&kategori=` | — | items + `{"sum_inflow","sum_outflow"}`; `manad` = **YYYY-MM eller månadsnummer 1–12** (NN1: 1–12 matchar månaden i alla år, kombinera med `ar`); ogiltigt → 422 |
 | POST `/transactions` · PUT/DELETE `/transactions/{id}` | tx w/o id / — | same pattern; belopp>0 else 422 |
 | POST `/transactions/bulk-avgift` | `{"manad":"YYYY-MM","pris_per_m2":N}` | 201 `{"created":N}` one avgift tx per unit (belopp = areal_m2*pris, beskrivning `"Avgift YYYY-MM"`); 409 if manad already booked |
 | GET `/kalkyl` | — | see Kalkyl response below |
+| GET `/granskning?fran=&till=` | — | see **Granskning** below (read-only analys) |
 | GET `/redovisning/{ar}` | — | `{"ar","resultatrakning":[{rad,belopp}],"balansrakning":[...],"nyckeltal":{...},"forvaltningsberattelse":str,"jamforelse":{prior_year:[...]}}` |
 | GET `/redovisning/{ar}/export.json` · `.csv` | — | full doc / RR+BR rows CSV, `Content-Disposition: attachment` |
 | POST `/bokslut` · GET `/bokslut` | bokslut w/o id (JSON import) / — | 201 row / items |
@@ -133,7 +134,44 @@ ovrigt → Övrigt. Then Summa kostnader, Resultat. Balansräkning from `bokslut
 resultat: tillgångar/skulder/eget kapital. Nyckeltal: resultat/m², eget kapital/m², belåningsgrad
 (skulder/tillgångar). Förvaltningsberättelse: templated Swedish text (föreningens uppgifter från
 seed, årets resultat, kostnad/m², nyckeltal) — editable override stored in `ovriga_nyckeltal_json.berattelse`.
+**Override-isolering (N2):** override:t gäller ENDAST det år vars egen bokslutsrad det lagrats i
+(`bs["ar"] == ar`); ett senare år som lånar bokslutets balanssiffror behåller malltexten.
 Jämförelse: same assembly for ar-1 if tx exist.
+
+## Granskning (GET /api/granskning) — tillagd MC 12904.8, read-only analys
+
+Investerings- och kostnadsskalighetsgranskning. Ren funktionsberäkning i `domain.py`
+(`granskning(txs, units, bokslut, antaganden, fran, till)`) — skriver aldrig i DB.
+`?fran=&till=` klipper perioden; standard = alla år med transaktioner; `fran > till` → 422.
+Pinnat svarskontrakt (fronten bygger mot detta):
+
+```json
+{"period":{"fran":2023,"till":2025},
+ "riktmarken":{"drift_kr_m2_ar":[350,600],"underhall_kr_m2_ar":[100,250],
+               "forvaltning_kr_m2_man":[4,10]},
+ "per_year":[{"ar":Y,"avgift_kr_m2_man":N,"drift_kr_m2_ar":N,"underhall_kr_m2_ar":N,
+              "forvaltning_kr_m2_man":N,"kostnad_kr_m2_ar":N,"resultat_kr":N,
+              "resultat_kr_m2_ar":N,"laneskuld_kr":N|null,
+              "investeringar":[{"id":N,"datum":"YYYY-MM-DD","belopp":N,"beskrivning":S,
+                                "referens":S|null}],
+              "bedomning":{"drift":"ok|avvikelse|saknar_data","underhall":"...",
+                           "forvaltning":"..."}}],
+ "anmarkningar":[{"allvar":"info|varning|allvarlig","regel":S,"ar":Y,
+                  "transaktion_id":N|null,"belopp":N|null,"text":S}],
+ "begransningar":[S, "..."]}
+```
+
+Deterministiska regler (kanon: kommentaren i `domain.py` §Granskning):
+`investeringar` = outflow kategori underhall|planerat_underhall med belopp ≥ 50 000 per år.
+Riktmärken (kr/m²; override via `assumptions.ovriga_json.riktmarken`, ogiltig override ignoreras):
+värde utanför band → `avvikelse` + anmärkning (allvar `allvarlig` om > 1,5× övre gräns annars
+`varning`); kategori med 0 kr → `saknar_data`. `laneskuld_kr` = bokslut EXAKT året, annars null.
+Anmärkningar (mönsterflaggor): SAKNAR_REFERENS (utflöde ≥ 20 000, referens null),
+RUNDAT_BELOPP (utflöde ≥ 50 000, jämnt 10 000-tal), UTSLINGAR_ARETS_SLUT (utflöde ≥ 50 000,
+datum ≥ YYYY-12-15), KATEGORI_KONCENTRATION (enpost > 40 % av kategori-år, årssumma ≥ 100 000),
+ATERKOMMANDE_ENGANGSPOST (samma beskrivning casefold + samma belopp ≥ 3 skilda månader,
+kategori ≠ avgift). Texterna är neutral svensk sakprosa — flaggorna pekar på mönster, aldrig på
+personer; `begransningar` säger alltid att leverantörsfält och fakturakopior saknas i systemet.
 
 ## Seed (db.py, idempotent — only when units table empty)
 
@@ -155,6 +193,12 @@ Jämförelse: same assembly for ar-1 if tx exist.
   2024 tillgångar 20 350 000 / skulder 18 300 000 (EK 2 050 000); resultat = beräknat ur sådd tx.
 - **assumptions**: ranta 0.035, buffert_pct 5.0, underhall_per_m2_year 55.
   **Every seeded row: beskrivning suffixed " (demo)"** / ovriga_nyckeltal_json `"demo":true`.
+- **Granskningsdemo (tillagd MC 12904.8, fabricerade demo-rader, " (demo)"-suffix)**: 2023
+  "Stambyte vägar, etapp 1" 480 000 (underhall, FAKT-2023-118) + "Ombudservice 2023" 96 000
+  (forvaltning); 2024 "Fasadrenovering — slutbetalning" 520 000 (underhall, referens null) +
+  "Byte fönster väster" 495 000 (underhall, 2024-12-20); 2025 "Extra arbete plåtslagare" 62 500
+  × 3 mån (03/05/08). Raderna gör /api/granskning-demo:n realistisk (flaggarna trigas); de gör
+  2023/2024-resultaten kraftigt negativa — det är poängen med granskningsvyn.
 
 ## Run
 
@@ -166,6 +210,9 @@ python3 -m venv .tmp/venv
 # → http://127.0.0.1:8651  (env PORT overrides)
 .tmp/venv/bin/python -m pytest tests/ -q
 ```
+
+Hosting-entry (vm106, se `hosting.yaml` rot): `python app/server.py` binder `0.0.0.0:$PORT`
+(fallback 8651). DB-fil kan pekas om med env `BOSTADSRATT_DB`.
 
 DB file `bostadsratt.db` at repo root, auto-init + auto-seed on first connect.
 

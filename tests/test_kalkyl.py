@@ -85,3 +85,22 @@ def test_prognos_negativt_resultat_okar_ej_lanet():
     assert all(row["resultat"] < 0 for row in p)
     # laneskuld stays pinned at the bokslut level (2M): never amortized, never grown.
     assert all(row["laneskuld"] == pytest.approx(2_000_000) for row in p)
+
+
+def test_berattelse_override_stannar_i_sit_ar():
+    # N2: an override stored in year X's bokslut row affects ONLY year X's redovisning.
+    # Later years BORROW the row's balance numbers but keep the generated template text.
+    bs = [{"ar": 2024, "summa_tillgangar": 20_100_000.0, "summa_skulder": 18_400_000.0,
+           "resultat": 1000.0,
+           "ovriga_nyckeltal_json": '{"berattelse": "Override for 2024."}'}]
+    t2 = [tx("2024-01-01", 100, "inflow", "avgift"), tx("2025-01-01", 200, "inflow", "avgift")]
+    foren = {"namn": "BRF Test"}
+    assert domain.redovisning(2024, t2, bs, UNITS, foren)["forvaltningsberattelse"] == \
+        "Override for 2024."
+    for ar in (2025, 2026):
+        d = domain.redovisning(ar, t2, bs, UNITS, foren)
+        assert "Override" not in d["forvaltningsberattelse"]
+        assert "BRF Test" in d["forvaltningsberattelse"]  # generated template
+        # the numeric borrow from the 2024 row still applies (only the TEXT is gated):
+        assert d["balansrakning"][0]["belopp"] == pytest.approx(20_100_000.0)
+        assert d["balansrakning"][2]["belopp"] == pytest.approx(18_400_000.0)

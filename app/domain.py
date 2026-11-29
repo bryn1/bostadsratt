@@ -94,7 +94,10 @@ def redovisning(ar, txs, bokslut, units, forening):
     ntt = {"resultat_per_m2": round(resultat / area, 2),
            "eget_kapital_per_m2": round(ek / area, 2),
            "belaningsgrad": round(skuld / tillg, 4) if tillg else None}
-    override = json.loads((bs or {}).get("ovriga_nyckeltal_json") or "{}").get("berattelse")
+    override = None
+    if bs and bs["ar"] == ar:  # N2: a berattelse override belongs to ITS OWN bokslut year
+        # only; a later year that BORROWS this row's balance keeps the generated template.
+        override = json.loads(bs.get("ovriga_nyckeltal_json") or "{}").get("berattelse")
     ber = override or (
         f"{forening.get('namn')} (org.nr {forening.get('orgnr')}), {forening.get('adress')}, "
         f"registrerad {forening.get('registrerad_ar')}. Årets resultat: {resultat:,.0f} kr. "
@@ -106,3 +109,163 @@ def redovisning(ar, txs, bokslut, units, forening):
         jam["prior_year"] = _rr(prev)
     return {"ar": ar, "resultatrakning": rr, "balansrakning": br, "nyckeltal": ntt,
             "forvaltningsberattelse": ber, "jamforelse": jam}
+
+
+# ---- Granskning (GET /api/granskning) — READ-ONLY analys, samma disciplin ovan ----------------
+#
+# Deterministiska regler (pinned, frontend bygger mot detta kontrakt):
+#   investeringar   = outflow, kategori underhall|planerat_underhall, belopp >= 50 000, per år.
+#   Riktmarke-band  (kr/m2): drift [350,600]/ar, underhall [100,250]/ar (underhall +
+#                     planerat_underhall), forvaltning [4,10]/man. Overridas via
+#                     assumptions.ovriga_json.riktmarken (samma nycklar, [lo,hi]).
+#                     Värde utanför bandet -> bedomning "avvikelse" + anmärkning
+#                     (allvar "allvarlig" om värdet > 1,5 x övre gräns, eljes "varning");
+#                     kategori med 0 kronor under året -> "saknar_data".
+#   Per-m2-mått delas med arean; per-mån-mått med area*12 (oförändrat årstal, som kalkyl).
+#   laneskuld_kr    = bokslut.summa_skulder för EXAKT det året, annars null ( lånar ej siffra).
+#   Anmärkningar (mönsterflaggor över periodens transaktioner):
+#     SAKNAR_REFERENS        outflow >= 20 000 och referens null                     -> varning
+#     RUNDAT_BELOPP          outflow >= 50 000 och belopp % 10 000 == 0              -> info
+#     UTSLINGAR_ARETS_SLUT   outflow, datum >= YYYY-12-15, belopp >= 50 000          -> varning
+#     KATEGORI_KONCENTRATION en utflödeskategori-år: enpost > 40 % av kategorins årssumma
+#                            och årssumman >= 100 000                               -> varning
+#     ATERKOMMANDE_ENGANGSPOST samma beskrivning (casefold) + samma belopp >= 3 olika
+#                            kalendermånader, kategori != avgift                    -> varning
+#   Textsträngarna är neutrala sakprosa-svenska: flaggorna pekar på MÖNSTER, aldrig på
+#   personer — underlaget måste alltid kontrolleras (se begransningar).
+
+_RIKTMARKEN_DEFAULT = {"drift_kr_m2_ar": [350.0, 600.0],
+                       "underhall_kr_m2_ar": [100.0, 250.0],
+                       "forvaltning_kr_m2_man": [4.0, 10.0]}
+_INVESTERINGS_KATS = ("underhall", "planerat_underhall")
+_BEGRANSNINGAR = [
+    "Systemet har inget leverantörsfält — leverantören kan inte kontrolleras i databasen.",
+    "Inga fakturakopior eller avtal finns i systemet; anmärkningarna är mönsterflaggor, "
+    "inte anklagelser.",
+    "Riktmärken och beloppsgränser är generella schabloner — styrelsen bedömer vad som är "
+    "rimligt för föreningen.",
+]
+
+
+def _kr(x):
+    """Belopp som svensk heltalsformat: '520 000' (mellanslag som tusentalsavgränsare)."""
+    return f"{round(x):,}".replace(",", " ")
+
+
+def _band(value, lo_hi):
+    lo, hi = lo_hi
+    return "ok" if lo <= value <= hi else "avvikelse"
+
+
+def _riktmarken(antaganden):
+    out = {k: [float(a), float(b)] for k, (a, b) in _RIKTMARKEN_DEFAULT.items()}
+    ov = ((antaganden or {}).get("ovriga") or {}).get("riktmarken") or {}
+    for k in out:
+        v = ov.get(k)
+        if (isinstance(v, (list, tuple)) and len(v) == 2
+                and all(isinstance(x, (int, float)) for x in v) and v[0] <= v[1]):
+            out[k] = [float(v[0]), float(v[1])]
+    return out
+
+
+def granskning(txs, units, bokslut, antaganden, fran=None, till=None):
+    """GET /api/granskning — investerings- och kostnadsskalighetsgranskning.
+    fran/tillval: standard = alla år som har transaktioner. Ren funktion, inga I/O."""
+    area = sum(u["areal_m2"] for u in units) or 1.0
+    ar_alla = sorted({int(t["datum"][:4]) for t in txs if len(t["datum"]) >= 4})
+    period = {"fran": fran if fran is not None else (ar_alla[0] if ar_alla else None),
+              "till": till if till is not None else (ar_alla[-1] if ar_alla else None)}
+    marken = _riktmarken(antaganden)
+    anm, per_year = [], []
+    for ar in [y for y in ar_alla if (period["fran"] is None or y >= period["fran"])
+                                and (period["till"] is None or y <= period["till"])]:
+        ytx = [t for t in txs if t["datum"][:4] == str(ar)]
+        out = [t for t in ytx if t["riktning"] == "outflow"]
+        infl = sum(t["belopp"] for t in ytx if t["riktning"] == "inflow")
+        utfl = sum(t["belopp"] for t in out)
+        drift = sum(_sum_cat(ytx, k, "outflow") for k in _DRIFT_KATS)
+        uh = _sum_cat(ytx, "underhall", "outflow") + _sum_cat(ytx, "planerat_underhall", "outflow")
+        forv = _sum_cat(ytx, "forvaltning", "outflow")
+        res = round(infl - utfl, 2)
+        met = {"drift_kr_m2_ar": round(drift / area, 2),
+               "underhall_kr_m2_ar": round(uh / area, 2),
+               "forvaltning_kr_m2_man": round(forv / area / 12, 2)}
+        bed = {}
+        for namn, mkey, tot in (("drift", "drift_kr_m2_ar", drift),
+                               ("underhall", "underhall_kr_m2_ar", uh),
+                               ("forvaltning", "forvaltning_kr_m2_man", forv)):
+            if tot == 0:
+                bed[namn] = "saknar_data"
+                continue
+            bed[namn] = _band(met[mkey], marken[mkey])
+            if bed[namn] == "avvikelse":
+                lo, hi = marken[mkey]
+                enhet = "m2/man" if mkey.endswith("_man") else "m2/ar"
+                anm.append({"allvar": "allvarlig" if met[mkey] > 1.5 * hi else "varning",
+                            "regel": f"RIKTMARKE_{namn.upper()}", "ar": ar,
+                            "transaktion_id": None, "belopp": None,
+                            "text": (f"{namn.capitalize()} {_kr(met[mkey])} kr/{enhet} ligger "
+                                     f"utanför riktmärket {_kr(lo)}–{_kr(hi)} kr/{enhet} "
+                                     f"({_kr(area)} m2, {ar}).")})
+        bs = next((b for b in bokslut if b["ar"] == ar), None)
+        per_year.append({"ar": ar,
+                         "avgift_kr_m2_man": round(_sum_cat(ytx, "avgift", "inflow") / area / 12, 2),
+                         **met,
+                         "kostnad_kr_m2_ar": round(utfl / area, 2),
+                         "resultat_kr": res, "resultat_kr_m2_ar": round(res / area, 2),
+                         "laneskuld_kr": bs["summa_skulder"] if bs else None,
+                         "investeringar": [{"id": t["id"], "datum": t["datum"],
+                                            "belopp": t["belopp"],
+                                            "beskrivning": t.get("beskrivning"),
+                                            "referens": t.get("referens")}
+                                           for t in sorted(out, key=lambda t: (t["datum"], t["id"]))
+                                           if t["kategori"] in _INVESTERINGS_KATS
+                                           and t["belopp"] >= 50000],
+                         "bedomning": bed})
+        # --- postflaggor (mönster, inte anklagelser) ---
+        for t in sorted(out, key=lambda t: (t["datum"], t["id"])):
+            b, d = t["belopp"], t["datum"]
+            if b >= 20000 and not t.get("referens"):
+                anm.append({"allvar": "varning", "regel": "SAKNAR_REFERENS", "ar": ar,
+                            "transaktion_id": t["id"], "belopp": b,
+                            "text": f"Belopp {_kr(b)} kr utan referens — kontrollera "
+                                    f"fakturaunderlag ({d})."})
+            if b >= 50000 and b % 10000 == 0:
+                anm.append({"allvar": "info", "regel": "RUNDAT_BELOPP", "ar": ar,
+                            "transaktion_id": t["id"], "belopp": b,
+                            "text": f"Belopp {_kr(b)} kr är jämnt runt till tiotusental — "
+                                    f"kontrollera att det motsvarar fakturerat underlag ({d})."})
+            if d >= f"{ar}-12-15" and b >= 50000:
+                anm.append({"allvar": "varning", "regel": "UTSLINGAR_ARETS_SLUT", "ar": ar,
+                            "transaktion_id": t["id"], "belopp": b,
+                            "text": f"Utbetalning {_kr(b)} kr den {d} i slutet av december — "
+                                    f"kontrollera leveranstid och fakturodatum."})
+        kat_tot = {}
+        for t in out:
+            kat_tot[t["kategori"]] = kat_tot.get(t["kategori"], 0) + t["belopp"]
+        for t in sorted(out, key=lambda t: (t["datum"], t["id"])):
+            tot = kat_tot[t["kategori"]]
+            if tot >= 100000 and t["belopp"] > 0.4 * tot:
+                anm.append({"allvar": "varning", "regel": "KATEGORI_KONCENTRATION", "ar": ar,
+                            "transaktion_id": t["id"], "belopp": t["belopp"],
+                            "text": f"Post om {_kr(t['belopp'])} kr utgör "
+                                    f"{round(t['belopp'] / tot * 100)} % av kategori "
+                                    f"{t['kategori']} {ar} (totalt {_kr(tot)} kr) — "
+                                    f"hög koncentration, kontrollera underlaget."})
+        grp = {}
+        for t in out:
+            if t["kategori"] != "avgift" and t.get("beskrivning"):
+                grp.setdefault((t["beskrivning"].casefold(), t["belopp"]), []).append(t)
+        for (_, b), ts in sorted(grp.items(), key=lambda kv: (min(x["id"] for x in kv[1]))):
+            manader = sorted({t["datum"][:7] for t in ts})
+            if len(manader) > 2:
+                f = min(ts, key=lambda t: (t["datum"], t["id"]))
+                anm.append({"allvar": "varning", "regel": "ATERKOMMANDE_ENGANGSPOST",
+                            "ar": int(f["datum"][:4]), "transaktion_id": f["id"], "belopp": b,
+                            "text": f"Belopp {_kr(b)} kr med beskrivning "
+                                    f"\"{f['beskrivning']}\" bokfört {len(manader)} olika "
+                                    f"månader ({', '.join(manader)}) — kan vara återkommande "
+                                    f"arbete som hör till drift i stället för engångspost."})
+    anm.sort(key=lambda a: (a["ar"], a["regel"], a["transaktion_id"] or 0))
+    return {"period": period, "riktmarken": marken, "per_year": per_year,
+            "anmarkningar": anm, "begransningar": list(_BEGRANSNINGAR)}

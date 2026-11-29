@@ -1,0 +1,15 @@
+{
+  "_comment": [
+    "vm106 hosting config -- bryn1/bostadsratt. Strict JSON (no yaml lib; comments only here).",
+    "service: app/server.py runs the FastAPI app (JSON API + vanilla ES-module SPA from web/)",
+    "on 0.0.0.0:$PORT.",
+    "LIMITATION: single-admin tool, NO AUTH -- LAN/local only until a login exists; do not",
+    "publish before an auth gate is in place (see README LIMITATIONER).",
+    "All seeded content is fictional demo data (BRF Syrsan), auto-created on first start."
+  ],
+  "name": "bostadsratt",
+  "type": "service",
+  "root": "apps/bostadsratt",
+  "exec": "app/server.py",
+  "port": 8161
+}

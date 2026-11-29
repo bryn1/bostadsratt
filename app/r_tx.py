@@ -13,6 +13,20 @@ KAT = Literal["avgift", "ovriga_intakter", "skatt_fastighet", "ranta", "drift_el
                "stad", "sophamtning", "forvaltning", "underhall", "planerat_underhall", "ovrigt"]
 
 _DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_MANAD_YM_RE = re.compile(r"^\d{4}-(0[1-9]|1[0-2])$")
+
+
+def manad_like(manad: str) -> str:
+    """N1: GET /api/transactions `manad` accepts BOTH 'YYYY-MM' AND a bare month number
+    1–12 (the UI filter sends integers). Returns a datum LIKE pattern; bare numbers match
+    the month in EVERY year (combine with ?ar= to pin the year). Anything else -> 422,
+    never a silently-empty result."""
+    m = manad.strip()
+    if _MANAD_YM_RE.match(m):
+        return f"{m}-%"
+    if m.isdigit() and 1 <= int(m) <= 12:
+        return f"____-{int(m):02d}-%"  # 4 understrekar = ISO-året; matchar alla år
+    raise HTTPException(422, "manad måste vara YYYY-MM eller ett månadsnummer 1–12")
 
 
 def is_valid_iso_date(s: str) -> bool:
@@ -55,7 +69,7 @@ def list_tx(ar: int | None = None, manad: str | None = None, enhet: int | None =
     if ar is not None:
         sql += " AND datum LIKE ?"; p.append(f"{ar}-%")
     if manad:
-        sql += " AND datum LIKE ?"; p.append(f"{manad}-%")
+        sql += " AND datum LIKE ?"; p.append(manad_like(manad))
     if enhet is not None:
         sql += " AND unit_id=?"; p.append(enhet)
     if rikting:
