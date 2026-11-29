@@ -28,9 +28,17 @@ DB-filen `bostadsratt.db` skapas och sådds automatiskt vid första anropet; env
 
 ## LIMITATIONER (viktigt — läs innan du delar)
 
-- **LIMITATION: single-admin tool, NO AUTH.** Ingen inloggning, ingen behörighetsmodell.
-  Verktyget är tänkt för en enda styrelseadministratör på LAN/lokal nätverk — det får
-  INTET exponeras publikt förrän en inloggningsfunktion finns.
+- **Access: door-gate (MC 12918).** Är env `SYRSAN_DOOR_TOKEN` **SATT** krävs cookie
+  `syrsan_door` == token på *alla* anrop (SPA + `/api/**` + exporter); utan cookie
+  serveras en svensk lådsida ("Syrsadmin – åtkomstkrav") där man loggar in med
+  lösenordet (POST `./door`, relativ → fungerar under prefix som `/syrsan/`); fel
+  lösenord → "Felaktigt lösenord". Korrekt → 303 + cookie HttpOnly, SameSite=Lax,
+  Path=/, utan utgång. Token förekommer aldrig i svar eller loggar. Är env **UNSET**
+  är appen helt öppen (lokal/LAN-utvecklingsläge, oförändrat beteende). I publicerings-
+  läge (`PUBLISH_MODE=1`, sätts av reconcilern) vägrar `app/server.py` att starta utan
+  token (fail-closed). **LIMITATION: en delad engångs-loren är en dörr, inte en
+  inloggning**: inga användare, inga sessioner, ingen rate limit — publikt läge bör
+  ligga bakom TLS/reverse proxy.
 - **LIMITATION: all data är fabricerad demo.** Allt som sådds (enheter, medlemmar,
   transaktioner, bokslut, föreningens organisationsnummer) är påhittad demo-data med
   " (demo)"-suffix/`demo:true` — det finns inga verkliga personuppgifter i repo:t.

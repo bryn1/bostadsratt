@@ -3,8 +3,8 @@
 Contract for the two parallel builder children (BACKEND owner, FRONTEND owner). Do not
 deviate from names, paths, routes, or schemas; ambiguity is resolved in this file. Repo root
 `/home/claudecode/bostadsratt`. Stack: Python 3 + FastAPI + uvicorn + stdlib sqlite3; vanilla
-ES-module SPA served as static files on the SAME port. No Node build step. Auth: none
-(single trusted board admin, LAN/local only). Money = REAL SEK. Areas = REAL m².
+ES-module SPA served as static files on the SAME port. No Node build step. Auth: door-gate
+via env `SYRSAN_DOOR_TOKEN` (MC 12918, see §Door-gate); env UNSET = open LAN/local mode. Money = REAL SEK. Areas = REAL m².
 Errors: FastAPI default shape `{"detail": str}` (404/400/422). Dates ISO `YYYY-MM-DD`.
 
 ## File tree + module ownership
@@ -20,6 +20,7 @@ Errors: FastAPI default shape `{"detail": str}` (404/400/422). Dates ISO `YYYY-M
 | `app/r_kalkyl.py` | BACKEND | `/api/kalkyl` GET (calls `domain.py`) |
 | `app/r_redovisning.py` | BACKEND | `/api/redovisning/{ar}` + exports + `/api/bokslut` |
 | `app/r_import.py` | BACKEND | `/api/import/transactions.csv`, `/api/assumptions`, `/api/seed/reset` |
+| `app/door.py` | BACKEND | door-gate middleware (MC 12918): gate ALL routes + static mount on cookie `syrsan_door` == env `SYRSAN_DOOR_TOKEN`; `POST ./door` login, 401 Swedish door page; wired from `app/main.py` (`door.install(app)`) |
 | `web/index.html` | FRONTEND | shell: top bar, nav, `#view` mount, loads tokens.css/app.css, `js/router.js` |
 | `web/css/tokens.css` | FRONTEND | tokens verbatim from `DESIGN.md` |
 | `web/css/app.css` | FRONTEND | layout + component classes per DESIGN.md LAYOUT |
@@ -220,6 +221,22 @@ python3 -m venv .tmp/venv
 
 Hosting-entry (vm106, se `hosting.yaml` rot): `python app/server.py` binder `0.0.0.0:$PORT`
 (fallback 8651). DB-fil kan pekas om med env `BOSTADSRATT_DB`.
+
+## Door-gate (säkerhet, MC 12918 — PINNAT)
+
+- env `SYRSAN_DOOR_TOKEN` SATT → `app/door.py`-middleware gate:ar **alla** anrop
+  (static SPA-mount + `/api/**` + exporter): cookie `syrsan_door` == token
+  (`hmac.compare_digest`, bytes → klarar icke-ASCII) eller svensk lådsida 401
+  ("Syrsadmin – åtkomstkrav", fält `password`, knapp "Logga in", relativ
+  `action="./door"` → prefix-säker under `/syrsan/`). Fel → 401 + "Felaktigt lösenord";
+  rätt → 303 `Location: ./` + `Set-Cookie: syrsan_door=…; HttpOnly; Path=/;
+  SameSite=lax` (ingen utgång). `POST */door` är exempt från gate:en. Token alldrig i
+  svar eller loggar (ingen query-param-login).
+- env UNSET → öppet (LAN/lokal utveckling; :8651-beteendet oförändrat).
+- `app/server.py`: `PUBLISH_MODE=1` + ingen token → vägrar starta, exit 2, stderr
+  (fail-closed; reconcilern sätter PUBLISH_MODE via drop-in env på vm106).
+- LIMITATION: en delad engångs-loren, inga användare/sessioner/rate limit — publikt
+  läge bakom TLS/reverse proxy. Tests: `tests/test_door.py` (mutation-bevisad grind).
 
 DB file `bostadsratt.db` at repo root, auto-init + auto-seed on first connect.
 

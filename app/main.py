@@ -3,6 +3,7 @@ import os
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
 from . import db
+from . import door as door_gate
 from .r_units import router as units_router
 from .r_members import router as members_router
 from .r_tx import router as tx_router
@@ -12,6 +13,7 @@ from .r_import import router as import_router
 from .r_granskning import router as granskning_router
 
 app = FastAPI(title="BRF Syrsan admin")
+door_gate.install(app)  # env SYRSAN_DOOR_TOKEN: SET = gated (SPA+api+exports), UNSET = open
 for r in (units_router, members_router, tx_router, kalkyl_router, redovisning_router,
           import_router, granskning_router):
     app.include_router(r)
