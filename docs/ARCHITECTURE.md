@@ -18,6 +18,7 @@ Errors: FastAPI default shape `{"detail": str}` (404/400/422). Dates ISO `YYYY-M
 | `app/r_members.py` | BACKEND | `/api/members` + `/api/rights` CRUD |
 | `app/r_tx.py` | BACKEND | `/api/transactions` CRUD + filters + `/api/transactions/bulk-avgift` |
 | `app/r_kalkyl.py` | BACKEND | `/api/kalkyl` GET (calls `domain.py`) |
+| `app/r_granskning.py` | BACKEND | `/api/granskning` GET only — read-only investerings- och kostnadsskalighetsgranskning, calls `domain.granskning()` (never writes; MC 12904.8); `fran > till` → 422 |
 | `app/r_redovisning.py` | BACKEND | `/api/redovisning/{ar}` + exports + `/api/bokslut` |
 | `app/r_import.py` | BACKEND | `/api/import/transactions.csv`, `/api/assumptions`, `/api/seed/reset` |
 | `app/door.py` | BACKEND | door-gate middleware (MC 12918): gate ALL routes + static mount on cookie `syrsan_door` == env `SYRSAN_DOOR_TOKEN`; `POST ./door` login, 401 Swedish door page; wired from `app/main.py` (`door.install(app)`) |
@@ -26,10 +27,13 @@ Errors: FastAPI default shape `{"detail": str}` (404/400/422). Dates ISO `YYYY-M
 | `web/css/tokens.css` | FRONTEND | tokens verbatim from `DESIGN.md` |
 | `web/css/app.css` | FRONTEND | layout + component classes per DESIGN.md LAYOUT |
 | `web/js/api.js` | FRONTEND | `api(path, opts)` fetch wrapper, JSON, throws `Error(detail)` |
-| `web/js/router.js` | FRONTEND | hash router, view registry, år-select global param |
+| `web/js/ui.js` | FRONTEND | shared DOM helpers (`el`, `field`, `formDataJson`, drawer dialog `openDrawer`/`closeAllDrawers`, `toast`), sv-SE formatters (`fmtKr`/`fmtKr2`, `fmtM2`, `fmtKrPerM2`, `fmtPct`, `fmtDate`), state components (skeleton/empty/error/loading), `barChart`/`kpiCard` — used by ALL views |
+| `web/js/years.js` | FRONTEND | ONE source for "which years exist" (bokslut ∪ tx years, `yearsPresent()`), session-cached, invalidated by mutations that can add a year (`invalidateYears()`, called from `ekonomi.js` after bokföring); every year selector reads it — global ar-select + `ekonomi.js` + `redovisning.js` filters |
+| `web/js/router.js` | FRONTEND | hash router, view registry (incl. `#/granskning`) + "Sidan hittades inte" route; global år param `getAr`/`setAr` (localStorage `brf.ar`); year OPTIONS come from `years.js` — router subscribes via `onYearsChanged` to refill the ar-select |
 | `web/js/views/oversikt.js` `.../enheter.js` → one file per view (`lahgenheter.js` forbidden; use ascii filenames `units.js`, `members.js`, `economy.js`, `kalkyl.js`, `redovisning.js`) | FRONTEND | one view = one file, `export function render(el, params)` |
 | `tests/test_api.py` | BACKEND | live-server contract tests (httpx/TestClient, assert real JSON) |
 | `tests/test_kalkyl.py` | BACKEND | domain formula unit tests |
+| `tests/conftest.py` · `tests/test_door.py` · `tests/test_demo_guard.py` · `tests/test_granskning.py` · `tests/test_kalkyl_seed.py` | BACKEND | collection posture (door env for the import-time guard condition, MC 12904.14), door-gate both postures + server PUBLISH_MODE fail-closed (MC 12918), DemoWriteGuard install condition + throttle (MC 2034.2), `/api/granskning` contract (MC 12904.8), kalkyl vs canonical seed (MC 12904.11) — all on isolated file-local `BOSTADSRATT_DB` |
 | `.gitignore` | either | `.tmp/`, `__pycache__/`, `bostadsratt.db`, `*.db-wal`, `*.db-shm` |
 | `DESIGN.md`, `docs/ARCHITECTURE.md`, `.audits/.../PLACEMENT.md` | ARCHITECT | this run |
 
