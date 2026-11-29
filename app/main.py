@@ -14,6 +14,13 @@ from .r_granskning import router as granskning_router
 
 app = FastAPI(title="BRF Syrsan admin")
 door_gate.install(app)  # env SYRSAN_DOOR_TOKEN: SET = gated (SPA+api+exports), UNSET = open
+
+# MC 2034.2 parity — door UNARMED (SYRSAN_DOOR_TOKEN unset) = public demo posture:
+# mutations are world-reachable, so throttle them per visitor. Door ARMED = mutations
+# behind auth; the board's bulk work must not be throttled, so no guard is installed.
+if not door_gate.door_token():
+    from .demo_guard import DemoWriteGuard
+    app.add_middleware(DemoWriteGuard)
 for r in (units_router, members_router, tx_router, kalkyl_router, redovisning_router,
           import_router, granskning_router):
     app.include_router(r)

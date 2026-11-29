@@ -91,6 +91,7 @@ CREATE TABLE assumptions (
 | GET `/kalkyl` | — | see Kalkyl response below |
 | GET `/granskning?fran=&till=` | — | see **Granskning** below (read-only analys) |
 | GET `/redovisning/{ar}` | — | `{"ar","resultatrakning":[{rad,belopp}],"balansrakning":[...],"nyckeltal":{...},"forvaltningsberattelse":str,"jamforelse":{prior_year:[...]}}` |
+| PUT `/redovisning/{ar}/berattelse` | `{"text":str}` | `{ar,berattelse,skapade_bokslut}`; 404 if no tx+bokslut for `ar`; override giltigt ENDAST för `ar` (N2) |
 | GET `/redovisning/{ar}/export.json` · `.csv` | — | full doc / RR+BR rows CSV, `Content-Disposition: attachment` |
 | POST `/bokslut` · GET `/bokslut` | bokslut w/o id (JSON import) / — | 201 row / items |
 | POST `/import/transactions.csv` | multipart file `file` (header: `datum,belopp,riktning,kategori,beskrivning,enhet,referens`) | `{"imported":N,"skipped":[{row,reason}]}`; enhet matched by beteckning |
