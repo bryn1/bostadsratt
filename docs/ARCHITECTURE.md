@@ -21,6 +21,7 @@ Errors: FastAPI default shape `{"detail": str}` (404/400/422). Dates ISO `YYYY-M
 | `app/r_redovisning.py` | BACKEND | `/api/redovisning/{ar}` + exports + `/api/bokslut` |
 | `app/r_import.py` | BACKEND | `/api/import/transactions.csv`, `/api/assumptions`, `/api/seed/reset` |
 | `app/door.py` | BACKEND | door-gate middleware (MC 12918): gate ALL routes + static mount on cookie `syrsan_door` == env `SYRSAN_DOOR_TOKEN`; `POST ./door` login, 401 Swedish door page; wired from `app/main.py` (`door.install(app)`) |
+| `app/demo_guard.py` | BACKEND | per-visitor token-bucket write guard (MC 2034.2 public-demo parity, MC 12904.14): 10 writes/300 s (`CAPACITY=10`, `WINDOW_SECONDS=300`), mutating methods only; installed ONLY when `SYRSAN_DOOR_TOKEN` is unset (wired from `app/main.py`); body byte-identical to the fleet file `agent-town infra/vm106/hardening/demo_guard.py` (header-only diff) |
 | `web/index.html` | FRONTEND | shell: top bar, nav, `#view` mount, loads tokens.css/app.css, `js/router.js` |
 | `web/css/tokens.css` | FRONTEND | tokens verbatim from `DESIGN.md` |
 | `web/css/app.css` | FRONTEND | layout + component classes per DESIGN.md LAYOUT |
@@ -233,11 +234,23 @@ Hosting-entry (vm106, se `hosting.yaml` rot): `python app/server.py` binder `0.0
   rätt → 303 `Location: ./` + `Set-Cookie: syrsan_door=…; HttpOnly; Path=/;
   SameSite=lax` (ingen utgång). `POST */door` är exempt från gate:en. Token alldrig i
   svar eller loggar (ingen query-param-login).
-- env UNSET → öppet (LAN/lokal utveckling; :8651-beteendet oförändrat).
+- env UNSET → appen körs i **public-demo-posture** (LAN/lokal utveckling + publikt
+  demo-läge): mutations är då världsnåbara, så `app/demo_guard.py` (`DemoWriteGuard`,
+  MC 2034.2 public-demo parity) begränsar skrivningar per besökare — token-bucket
+  **10 writes/5 min** (`CAPACITY=10`, `WINDOW_SECONDS=300`; burst 10, hinken fylls på
+  löpande under fönstret), endast POST/PUT/PATCH/DELETE, GET är undantaget; överskridet
+  blir **429 + `Retry-After: 300`** med svensk demo-text. Besöksnyckel:
+  `CF-Connecting-IP` → första värdet i `X-Forwarded-For` → `request.client.host`
+  (minnet är begränsat via `MAX_TRACKED=5000`). Guarden installeras **endast** medan
+  dörren är UNSET (wiring i `app/main.py`); är dörren ARMED sitter mutations bakom
+  auth och guarden är **inte** installerad — styrelsens bulk-arbete får inte begränsas.
 - `app/server.py`: `PUBLISH_MODE=1` + ingen token → vägrar starta, exit 2, stderr
   (fail-closed; reconcilern sätter PUBLISH_MODE via drop-in env på vm106).
-- LIMITATION: en delad engångs-loren, inga användare/sessioner/rate limit — publikt
-  läge bakom TLS/reverse proxy. Tests: `tests/test_door.py` (mutation-bevisad grind).
+- LIMITATION: en delad engångs-loren, inga användare/sessioner; **rate limit finns
+  endast i dörr-löst läge** (DemoWriteGuard ovan) — i armed-läge finns ingen rate
+  limit alls, mutations skyddas där enbart av grinden. Publikt läge bakom TLS/reverse
+  proxy. Tests: `tests/test_door.py` (mutation-bevisad grind) +
+  `tests/test_demo_guard.py` (guard-beteende).
 
 DB file `bostadsratt.db` at repo root, auto-init + auto-seed on first connect.
 

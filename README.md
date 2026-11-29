@@ -34,10 +34,15 @@ DB-filen `bostadsratt.db` skapas och sådds automatiskt vid första anropet; env
   lösenordet (POST `./door`, relativ → fungerar under prefix som `/syrsan/`); fel
   lösenord → "Felaktigt lösenord". Korrekt → 303 + cookie HttpOnly, SameSite=Lax,
   Path=/, utan utgång. Token förekommer aldrig i svar eller loggar. Är env **UNSET**
-  är appen helt öppen (lokal/LAN-utvecklingsläge, oförändrat beteende). I publicerings-
+  är appen öppen men körs i **public-demo-posture**: `app/demo_guard.py` begränsar
+  då mutationer (POST/PUT/PATCH/DELETE) per besökare med en token-bucket på
+  **10 writes/5 min** (GET är opåverkat; överskridet → 429 + `Retry-After: 300` med
+  svensk demo-text). Är dörren ARMED installeras inte guarden — mutations skyddas
+  av inloggningen i stället. I publicerings-
   läge (`PUBLISH_MODE=1`, sätts av reconcilern) vägrar `app/server.py` att starta utan
   token (fail-closed). **LIMITATION: en delad engångs-loren är en dörr, inte en
-  inloggning**: inga användare, inga sessioner, ingen rate limit — publikt läge bör
+  inloggning**: inga användare, inga sessioner; rate limit finns **endast** i
+  dörr-löst läge (demo-garden ovan), inte i armed-läge — publikt läge bör
   ligga bakom TLS/reverse proxy.
 - **LIMITATION: all data är fabricerad demo.** Allt som sådds (enheter, medlemmar,
   transaktioner, bokslut, föreningens organisationsnummer) är påhittad demo-data med
