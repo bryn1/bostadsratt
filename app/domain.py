@@ -5,6 +5,13 @@ _DRIFT_KATS = ("drift_el_vatten", "stad", "sophamtning")
 _KOST_KATS = _DRIFT_KATS + ("skatt_fastighet", "ranta", "forvaltning", "underhall",
                             "planerat_underhall", "ovrigt")
 
+# Delad tröskel (MC 12904.11): outflow-row i underhållskategori med belopp
+# >= INVESTERINGS_GRANS är ENGÅNGSINVESTERING, inte återkommande underhåll.
+# ANVÄNDS AV BÅDA: kalkyl (undantas rek-termen, visas som engangsinvesteringar)
+# och granskning (investeringar-listan) — en enda literal, inga dubbletter.
+INVESTERINGS_GRANS = 50000
+_INVESTERINGS_KATS = ("underhall", "planerat_underhall")
+
 
 def _sum_cat(txs, kat, riktning):
     return sum(t["belopp"] for t in txs
@@ -12,16 +19,29 @@ def _sum_cat(txs, kat, riktning):
 
 
 def kalkyl(txs, units, bokslut, antaganden):
-    """GET /api/kalkyl body. THE pinned formula (ARCHITECTURE.md §Kalkyl)."""
+    """GET /api/kalkyl body. THE pinned formula (ARCHITECTURE.md §Kalkyl).
+
+    Återkommande-only (MC 12904.11): engångsinvesteringar (outflow underhall/
+    planerat_underhall, belopp >= INVESTERINGS_GRANS) undantas underhall-termen
+    och visas i stället under nyckeln "engangsinvesteringar"."""
     ar = max(b["ar"] for b in bokslut) if bokslut else None
     base = [t for t in txs if ar and t["datum"].startswith(str(ar))]
     sum_areal = sum(u["areal_m2"] for u in units) or 1.0
     laneskuld = max(bokslut, key=lambda b: b["ar"])["summa_skulder"] if bokslut else 0.0
     ranta, buffert = antaganden["ranta"], antaganden["buffert_pct"]
     drift = sum(_sum_cat(base, k, "outflow") for k in _DRIFT_KATS)
+    # Engångsinvesteringar — samma tröskel som granskning investeringar: basårets
+    # outflow-row i underhållskategori med belopp >= INVESTERINGS_GRANS är en
+    # engångspost, ALDRIG återkommande underhåll (visas, amorteras ej).
+    engangsinvesteringar = [t for t in base
+                            if t["riktning"] == "outflow"
+                            and t["kategori"] in _INVESTERINGS_KATS
+                            and t["belopp"] >= INVESTERINGS_GRANS]
     del_base = {
         "drift": drift,
-        "underhall": _sum_cat(base, "underhall", "outflow"),
+        "underhall": sum(t["belopp"] for t in base
+                         if t["riktning"] == "outflow" and t["kategori"] == "underhall"
+                         and t["belopp"] < INVESTERINGS_GRANS),
         "planerat_underhall": antaganden["underhall_per_m2_year"] * sum_areal,
         "forvaltning": _sum_cat(base, "forvaltning", "outflow"),
         "skatt": _sum_cat(base, "skatt_fastighet", "outflow"),
@@ -49,6 +69,9 @@ def kalkyl(txs, units, bokslut, antaganden):
         "kostnad_per_m2_man": {k: round(v, 4) for k, v in per_m2.items()},
         "rek_avgift_m2_man": round(rek(ranta), 4),
         "nuvarande_snitt_avgift_m2_man": round(intakter / sum_areal / 12, 4),
+        "engangsinvesteringar": {"belopp_kr": round(sum(t["belopp"]
+                                                        for t in engangsinvesteringar), 2),
+                                 "antal": len(engangsinvesteringar)},
         "ransensitivitet": {"minus_1pp": round(rek(ranta - 0.01), 4),
                             "oforandrad": round(rek(ranta), 4),
                             "plus_1pp": round(rek(ranta + 0.01), 4)},
@@ -114,7 +137,8 @@ def redovisning(ar, txs, bokslut, units, forening):
 # ---- Granskning (GET /api/granskning) — READ-ONLY analys, samma disciplin ovan ----------------
 #
 # Deterministiska regler (pinned, frontend bygger mot detta kontrakt):
-#   investeringar   = outflow, kategori underhall|planerat_underhall, belopp >= 50 000, per år.
+#   investeringar   = outflow, kategori underhall|planerat_underhall,
+#                     belopp >= INVESTERINGS_GRANS, per år (delad tröskel med kalkyl).
 #   Riktmarke-band  (kr/m2): drift [350,600]/ar, underhall [100,250]/ar (underhall +
 #                     planerat_underhall), forvaltning [4,10]/man. Overridas via
 #                     assumptions.ovriga_json.riktmarken (samma nycklar, [lo,hi]).
@@ -137,7 +161,6 @@ def redovisning(ar, txs, bokslut, units, forening):
 _RIKTMARKEN_DEFAULT = {"drift_kr_m2_ar": [350.0, 600.0],
                        "underhall_kr_m2_ar": [100.0, 250.0],
                        "forvaltning_kr_m2_man": [4.0, 10.0]}
-_INVESTERINGS_KATS = ("underhall", "planerat_underhall")
 _BEGRANSNINGAR = [
     "Systemet har inget leverantörsfält — leverantören kan inte kontrolleras i databasen.",
     "Inga fakturakopior eller avtal finns i systemet; anmärkningarna är mönsterflaggor, "
@@ -220,7 +243,7 @@ def granskning(txs, units, bokslut, antaganden, fran=None, till=None):
                                             "referens": t.get("referens")}
                                            for t in sorted(out, key=lambda t: (t["datum"], t["id"]))
                                            if t["kategori"] in _INVESTERINGS_KATS
-                                           and t["belopp"] >= 50000],
+                                           and t["belopp"] >= INVESTERINGS_GRANS],
                          "bedomning": bed})
         # --- postflaggor (mönster, inte anklagelser) ---
         for t in sorted(out, key=lambda t: (t["datum"], t["id"])):

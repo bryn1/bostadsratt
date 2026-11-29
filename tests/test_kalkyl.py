@@ -77,6 +77,30 @@ def test_redovisning_grouping():
     assert "2023" not in doc["jamforelse"]  # contract key is 'prior_year', not the year number
 
 
+def test_engangsinvesteringar_utesluts_ur_rekommendationen():
+    # MC 12904.11: en engångsinvestering (belopp >= INVESTERINGS_GRANS = 50 000) är
+    # ALDRIG återkommande underhåll. Två underhall-rowdar 40 000 + 60 000: endast
+    # 40 000 går in i underhall-termen; 60 000 visas som engangsinvesteringar.
+    t = TXS + [tx("2024-05-01", 40000, "outflow", "underhall"),
+               tx("2024-06-01", 60000, "outflow", "underhall")]
+    k = domain.kalkyl(t, UNITS, BOKSLUT, ANT)
+    # term = övriga 1 000 + 40 000 (ej 60 000):
+    assert k["kostnad_per_m2_man"]["underhall"] == pytest.approx(41_000 / 1200, abs=1e-4)
+    # rek = (75 000 + 40 000) / 1200 * 1.05 — 60 000:an amorteras EJ i rekommendationen:
+    assert k["rek_avgift_m2_man"] == pytest.approx(115_000 / 1200 * 1.05)
+    assert k["engangsinvesteringar"] == {"belopp_kr": 60000.0, "antal": 1}
+
+
+def test_engangsinvesteringar_grans_ar_inklusive_50000():
+    # Boundary (samma tröskel som granskning investeringar): exakt 50 000 ÄR
+    # engångsinvestering; 49 999 är återkommande underhåll.
+    t = TXS + [tx("2024-05-01", 50000, "outflow", "underhall"),
+               tx("2024-06-01", 49999, "outflow", "underhall")]
+    k = domain.kalkyl(t, UNITS, BOKSLUT, ANT)
+    assert k["kostnad_per_m2_man"]["underhall"] == pytest.approx((1000 + 49999) / 1200, abs=1e-4)
+    assert k["engangsinvesteringar"] == {"belopp_kr": 50000.0, "antal": 1}
+
+
 def test_prognos_negativt_resultat_okar_ej_lanet():
     # Base-year result < 0: amortization must floor to 0 — a loss never grows the loan.
     neg = [tx("2024-01-01", 100, "inflow", "avgift"),

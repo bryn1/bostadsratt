@@ -108,12 +108,19 @@ rek_avgift_m2_man = (drift + underhall + planerat_underhall + forvaltning + skat
 
 `drift` = drift_el_vatten + stad + sophamtning; `laneskuld_next_year_est` = bokslut.summa_skulder
 (latest ar); `planerat_underhall` in this term = `underhall_per_m2_year * sum_areal`;
-`sum_areal` = SUM(units.areal_m2). Response:
+`sum_areal` = SUM(units.areal_m2). `underhall` i denna term = **ONLY recurring rows**: outflow
+kategori underhall med `belopp < INVESTERINGS_GRANS` (50 000 kr — delad konstant i `domain.py`,
+SAMMA tröskel som granskning investeringar). Engångsinvesteringar >= 50 000 (kategori
+underhall|planerat_underhall) är ALDRIG återkommande underhåll: de undantas rek-termen
+(buffern följer med — den gäller återkommande total; `prognos_5ar`-beräkningen är
+oförändrad) och visas i stället under
+`"engangsinvesteringar"` — displayad kontext, ej i formeln (MC 12904.11). Response:
 
 ```json
 {"kostnad_per_m2_man":{"drift":..,"underhall":..,"planerat_underhall":..,"forvaltning":..,
  "skatt":..,"ranta":..,"buffer":..,"total":..},
  "rek_avgift_m2_man":.., "nuvarande_snitt_avgift_m2_man":..,
+ "engangsinvesteringar":{"belopp_kr":..,"antal":N},
  "ransensitivitet":{"minus_1pp":..,"oforandrad":..,"plus_1pp":..},
  "prognos_5ar":[{"ar":..,"intakter":..,"kostnader":..,"resultat":..,"laneskuld":..}],
  "antaganden":{...assumptions...}}
