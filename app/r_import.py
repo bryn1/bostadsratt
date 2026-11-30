@@ -2,6 +2,7 @@
 import csv
 import io
 from fastapi import APIRouter, HTTPException, UploadFile
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 from . import db
 from .r_tx import KAT, is_valid_iso_date
@@ -79,6 +80,13 @@ def put_assumptions(body: AntagandenIn):
 
 @router.post("/seed/reset")
 def seed_reset():
-    """DEV ONLY: wipes all rows and re-seeds the demo dataset."""
+    """DEV ONLY: wipes all rows and re-seeds the demo dataset. 403 under PUBLISH_MODE=1."""
+    if db.publish_mode():
+        # MC 12962: publicerad miljö får aldrig kunna återrensa produktionsdatan till demo.
+        return JSONResponse(
+            status_code=403,
+            content={"ok": False,
+                     "fel": "seed/reset är avstängt när PUBLISH_MODE=1 — "
+                            "endast verklig data publiceras"})
     db.reset(db.get_conn())
     return {"ok": True}

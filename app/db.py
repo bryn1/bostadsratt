@@ -90,6 +90,11 @@ def db_path():
 _init_done = set()
 
 
+def publish_mode() -> bool:
+    """Publish posture: PUBLISH_MODE=1, read per call (door.py door_token() idiom, MC 12962)."""
+    return os.environ.get("PUBLISH_MODE") == "1"
+
+
 def get_conn():
     path = db_path()
     conn = sqlite3.connect(path)
@@ -97,7 +102,10 @@ def get_conn():
     conn.execute("PRAGMA foreign_keys=ON")
     if path not in _init_done:
         conn.executescript(SCHEMA)
-        if conn.execute("SELECT COUNT(*) c FROM units").fetchone()["c"] == 0:
+        # MC 12962: i publiceringsläge (PUBLISH_MODE=1) är auto-seedet avstängt —
+        # en ny db förblir tom, endast verklig data publiceras.
+        if (not publish_mode()
+                and conn.execute("SELECT COUNT(*) c FROM units").fetchone()["c"] == 0):
             seed(conn)
         conn.commit()
         _init_done.add(path)
