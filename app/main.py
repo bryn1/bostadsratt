@@ -2,6 +2,7 @@
 import os
 from fastapi import FastAPI
 from fastapi.staticfiles import StaticFiles
+from starlette.middleware.base import BaseHTTPMiddleware
 from . import db
 from . import door as door_gate
 from .r_units import router as units_router
@@ -21,6 +22,24 @@ door_gate.install(app)  # env SYRSAN_DOOR_TOKEN: SET = gated (SPA+api+exports), 
 if not door_gate.door_token():
     from .demo_guard import DemoWriteGuard
     app.add_middleware(DemoWriteGuard)
+
+
+class NoStoreApi(BaseHTTPMiddleware):
+    """MC 12963: alla /api-svar får Cache-Control: no-store — efter en dataimport läste
+    web/js/years.js en gammal HTTP-cache-kopia av /api/bokslut (bokslutsår 2018 syntes
+    inte). Substrangtestet körs mot request.url.path eftersom appen kan köras bakom
+    /syrsan-prefix: path inkluderar då root_path, så "/api/" träffas oavsett prefix.
+    Statiska assets (monterade på "/") röras inte."""
+
+    async def dispatch(self, request, call_next):
+        response = await call_next(request)
+        if "/api/" in request.url.path:
+            response.headers["Cache-Control"] = "no-store"
+        return response
+
+
+# Installeras efter DoorGate/DemoWriteGuard = längst ut i stacken: ser det finala svaret.
+app.add_middleware(NoStoreApi)
 for r in (units_router, members_router, tx_router, kalkyl_router, redovisning_router,
           import_router, granskning_router):
     app.include_router(r)
